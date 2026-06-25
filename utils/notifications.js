@@ -506,6 +506,7 @@ export function finalizeNotificationRuntime(runtime, now = new Date(), includeIn
 
 export function buildSystemNotification({
   id,
+  type = NOTIFICATION_TYPE.system,
   subtype = 'system-event',
   title,
   message,
@@ -514,16 +515,18 @@ export function buildSystemNotification({
   actionParams = {},
   ctaLabel = 'Open',
   metadata = {},
+  read = true,
+  status = 'history',
 }) {
   return {
     id,
-    type: NOTIFICATION_TYPE.system,
+    type,
     subtype,
     title,
     message,
     createdAt,
-    read: true,
-    status: 'history',
+    read,
+    status,
     actionTarget,
     actionParams,
     ctaLabel,

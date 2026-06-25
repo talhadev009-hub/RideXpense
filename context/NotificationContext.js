@@ -28,6 +28,8 @@ export const NotificationContext = createContext({
   refreshNotifications: async () => {},
   addSystemNotification: async () => {},
   resetNotificationState: async () => {},
+  clearAllNotifications: async () => {},
+  lastReceivedAt: null,
 });
 
 function parseStoredArray(value) {
@@ -58,6 +60,7 @@ export function NotificationProvider({ children }) {
   const [runtime, setRuntime] = useState(createDefaultNotificationRuntime());
   const [hydrated, setHydrated] = useState(false);
   const [appIsActive, setAppIsActive] = useState(AppState.currentState === 'active');
+  const [lastReceivedAt, setLastReceivedAt] = useState(null);
   const appState = useRef(AppState.currentState);
   const notificationsRef = useRef([]);
   const runtimeRef = useRef(createDefaultNotificationRuntime());
@@ -239,6 +242,7 @@ export function NotificationProvider({ children }) {
       const next = [systemNotification, ...current].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
       notificationsRef.current = next;
       persistNotifications(next).catch(() => {});
+      setLastReceivedAt(systemNotification.createdAt);
       return next;
     });
   }, [persistNotifications]);
@@ -252,6 +256,12 @@ export function NotificationProvider({ children }) {
       persistNotifications(next).catch(() => {});
       return next;
     });
+  }, [persistNotifications]);
+
+  const clearAllNotifications = useCallback(async () => {
+    setNotifications([]);
+    notificationsRef.current = [];
+    await persistNotifications([]);
   }, [persistNotifications]);
 
   const resetNotificationState = useCallback(async () => {
@@ -313,6 +323,9 @@ export function NotificationProvider({ children }) {
         setNotifications(generated);
         setRuntime(finalizedRuntime);
         setHydrated(true);
+        if (generated.length > 0) {
+          setLastReceivedAt(generated[0].createdAt);
+        }
         persistNotifications(generated).catch(() => {});
         persistRuntime(finalizedRuntime).catch(() => {});
       } catch {
@@ -399,6 +412,8 @@ export function NotificationProvider({ children }) {
     refreshNotifications,
     addSystemNotification,
     resetNotificationState,
+    clearAllNotifications,
+    lastReceivedAt,
   }), [
     notificationsEnabled,
     notifications,
@@ -413,6 +428,8 @@ export function NotificationProvider({ children }) {
     refreshNotifications,
     addSystemNotification,
     resetNotificationState,
+    clearAllNotifications,
+    lastReceivedAt,
   ]);
 
   return (

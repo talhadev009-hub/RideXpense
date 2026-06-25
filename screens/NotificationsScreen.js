@@ -8,6 +8,7 @@ import {
   SectionList,
   Animated,
   ActivityIndicator,
+  Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
@@ -127,11 +128,11 @@ function EmptyState() {
   return (
     <View style={s.emptyWrap}>
       <View style={s.emptyIconWrap}>
-        <Feather name="bell" size={28} color={C.primary} />
+        <Feather name="bell-off" size={28} color={C.primary} />
       </View>
-      <Text style={s.emptyTitle}>No notifications yet</Text>
+      <Text style={s.emptyTitle}>You're all caught up.</Text>
       <Text style={s.emptySub}>
-        Insights and reminders will appear here as your RideExpense history grows.
+        Insights, reminders and updates will appear here.
       </Text>
     </View>
   );
@@ -146,7 +147,9 @@ export default function NotificationsScreen({ navigation }) {
     markAllAsRead,
     markNotificationViewed,
     refreshNotifications,
+    clearAllNotifications,
   } = useNotifications();
+  const [showClearModal, setShowClearModal] = React.useState(false);
   const isScrolling = useRef(false);
   const scrollUnlockTimer = useRef(null);
 
@@ -259,13 +262,18 @@ export default function NotificationsScreen({ navigation }) {
           </Text>
         </View>
 
-        {canMarkAllAsRead ? (
-          <TouchableOpacity onPress={markAllAsRead} style={s.markAllBtn} activeOpacity={0.85}>
-            <Text style={s.markAllText}>Mark all</Text>
-          </TouchableOpacity>
-        ) : (
-          <View style={s.headerSpacer} />
-        )}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          {canMarkAllAsRead && (
+            <TouchableOpacity onPress={markAllAsRead} style={s.markAllBtn} activeOpacity={0.85}>
+              <Text style={s.markAllText}>Mark all</Text>
+            </TouchableOpacity>
+          )}
+          {notifications.length > 0 && (
+            <TouchableOpacity onPress={() => setShowClearModal(true)} style={[s.headerIconBtn, { width: 36, height: 36, borderColor: 'rgba(255, 180, 171, 0.2)', backgroundColor: 'rgba(255, 180, 171, 0.05)' }]} activeOpacity={0.7}>
+              <Feather name="trash-2" size={16} color={C.error} />
+            </TouchableOpacity>
+          )}
+        </View>
       </View>
 
       {hydrated ? (
@@ -293,6 +301,34 @@ export default function NotificationsScreen({ navigation }) {
           <Text style={s.loadingText}>Loading notifications...</Text>
         </View>
       )}
+
+      {/* Clear All Confirmation Modal */}
+      <Modal visible={showClearModal} transparent animationType="fade">
+        <Pressable style={s.modalOverlay} onPress={() => setShowClearModal(false)}>
+          <Pressable style={s.modalCard} onPress={e => e.stopPropagation()}>
+            <Text style={[s.modalTitle, { color: C.error }]}>Clear History?</Text>
+            <Text style={s.modalSub}>This will permanently delete all stored notification history. Scheduled future notifications will remain intact.</Text>
+            
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
+              <TouchableOpacity
+                style={[s.modalBtn, { backgroundColor: '#282a30', flex: 1 }]}
+                onPress={() => setShowClearModal(false)}
+              >
+                <Text style={{ color: C.textMuted, fontWeight: '600' }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[s.modalBtn, { backgroundColor: C.error, flex: 1 }]}
+                onPress={async () => {
+                  setShowClearModal(false);
+                  await clearAllNotifications();
+                }}
+              >
+                <Text style={{ color: '#5c0006', fontWeight: '700' }}>Clear All</Text>
+              </TouchableOpacity>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -489,5 +525,34 @@ const s = StyleSheet.create({
     fontSize: 13,
     lineHeight: 20,
     textAlign: 'center',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalCard: {
+    backgroundColor: C.surface,
+    borderRadius: 20,
+    padding: 24,
+    width: '85%',
+  },
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: C.primary,
+    marginBottom: 8,
+  },
+  modalSub: {
+    fontSize: 14,
+    color: C.textMuted,
+    marginBottom: 16,
+    lineHeight: 20,
+  },
+  modalBtn: {
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
   },
 });

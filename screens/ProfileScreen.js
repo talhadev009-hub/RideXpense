@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity, Switch, Modal, Pressable, Tex
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Feather, Ionicons } from '@expo/vector-icons';
+import * as Notifications from 'expo-notifications';
 import { useProfile } from '../context/ProfileContext';
 import { useNotifications } from '../context/NotificationContext';
 import { MonthContext } from '../context/MonthContext';
@@ -22,7 +23,7 @@ const C = {
 
 export default function ProfileScreen({ navigation }) {
   const { profile, updateName, pickImage, profileImage, setProfile, setProfileImage, updateReportPreferences } = useProfile();
-  const { notificationsEnabled, toggleNotifications, resetNotificationState, addSystemNotification, refreshNotifications } = useNotifications();
+  const { notificationsEnabled, toggleNotifications, resetNotificationState, addSystemNotification, refreshNotifications, clearAllNotifications, lastReceivedAt } = useNotifications();
   const { setMonth, setYear } = useContext(MonthContext);
   const [showNameModal, setShowNameModal] = useState(false);
   const [tempName, setTempName] = useState(profile?.name || 'Driver');
@@ -31,16 +32,57 @@ export default function ProfileScreen({ navigation }) {
   const [confirmText, setConfirmText] = useState('');
   const [loading, setLoading] = useState(false);
   const [devFocusEnabled, setDevFocusEnabled] = useState(true);
+  const [permissionStatus, setPermissionStatus] = useState('unknown');
+  const [pushToken, setPushToken] = useState('');
 
   React.useEffect(() => {
     AsyncStorage.getItem('rt_dev_focus').then(v => {
       if (v !== null) setDevFocusEnabled(v === 'true');
     });
+
+    async function loadDevData() {
+      const { status } = await Notifications.getPermissionsAsync();
+      setPermissionStatus(status);
+      if (__DEV__) {
+        try {
+          const token = await Notifications.getExpoPushTokenAsync();
+          setPushToken(token.data);
+        } catch (e) {
+          setPushToken('Error fetching token');
+        }
+      }
+    }
+    loadDevData();
   }, []);
 
   const toggleDevFocus = async (val) => {
     setDevFocusEnabled(val);
     await AsyncStorage.setItem('rt_dev_focus', String(val));
+  };
+
+  const triggerPushNotification = async (title, body, data) => {
+    const { status } = await Notifications.getPermissionsAsync();
+    let finalStatus = status;
+    
+    if (status !== 'granted') {
+      const { status: newStatus } = await Notifications.requestPermissionsAsync();
+      finalStatus = newStatus;
+    }
+    
+    if (finalStatus !== 'granted') {
+      Alert.alert('Permission Denied', 'Notifications are disabled for RideExpense.\nEnable them in device settings to receive reminders.');
+      return false;
+    }
+
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title,
+        body,
+        data,
+      },
+      trigger: null, // trigger immediately
+    });
+    return true;
   };
 
   const handleSaveName = async () => {
@@ -170,154 +212,241 @@ export default function ProfileScreen({ navigation }) {
         </View>
 
         {/* Developer */}
-        {__DEV__ && (
+        <Text style={s.sectionLabel}>DEVELOPER</Text>
+        <View style={s.sectionCard}>
+          <TouchableOpacity 
+            style={s.actionRowNoBorder} 
+            activeOpacity={0.7} 
+            onPress={() => toggleDevFocus(!devFocusEnabled)}
+          >
+            <View style={[s.actionIconWrap, { backgroundColor: 'rgba(164, 201, 255, 0.1)' }]}>
+              <Feather name="code" size={18} color={C.secondary} />
+            </View>
+            <Text style={s.actionText}>Developer Mode</Text>
+            <View pointerEvents="none" style={{ marginLeft: 'auto' }}>
+              <Switch
+                value={devFocusEnabled}
+                onValueChange={toggleDevFocus}
+                trackColor={{ false: '#282a30', true: C.secondary }}
+                thumbColor="#fff"
+              />
+            </View>
+          </TouchableOpacity>
+          
+          <TouchableOpacity style={s.actionRow} onPress={() => setShowResetModal(true)}>
+            <View style={[s.actionIconWrap, { backgroundColor: 'rgba(255, 180, 171, 0.1)' }]}>
+              <Feather name="trash-2" size={18} color={C.error} />
+            </View>
+            <Text style={[s.actionText, { color: C.error }]}>Reset All Data</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Developer Test Notifications */}
+        {devFocusEnabled && (
           <>
-            <Text style={s.sectionLabel}>DEVELOPER</Text>
+            <Text style={s.sectionLabel}>DEVELOPER TOOLS</Text>
             <View style={s.sectionCard}>
-              <TouchableOpacity 
-                style={s.actionRowNoBorder} 
-                activeOpacity={0.7} 
-                onPress={() => toggleDevFocus(!devFocusEnabled)}
+              <View style={{ marginBottom: 16, padding: 12, backgroundColor: 'rgba(255,255,255,0.03)', borderRadius: 12 }}>
+                <Text style={{ color: C.textDim, fontSize: 12, marginBottom: 4 }}>Permissions: <Text style={{ color: permissionStatus === 'granted' ? C.tertiary : C.error }}>{permissionStatus}</Text></Text>
+                {__DEV__ && <Text style={{ color: C.textDim, fontSize: 12, marginBottom: 4 }}>Push Token: {pushToken || 'Loading...'}</Text>}
+                <Text style={{ color: C.textDim, fontSize: 12 }}>Last Notification: {lastReceivedAt ? new Date(lastReceivedAt).toLocaleString() : 'None'}</Text>
+              </View>
+
+              {/* Send Test Push Notification */}
+              <TouchableOpacity
+                style={s.devBtn}
+                activeOpacity={0.8}
+                onPress={async () => {
+                  const now = new Date();
+                  const title = 'RideExpense Test Notification';
+                  const message = 'Push notifications are working correctly on this device.';
+                  
+                  const pushed = await triggerPushNotification(title, message, {
+                    actionTarget: null,
+                    timestamp: now.toISOString()
+                  });
+                  
+                  if (!pushed) return;
+
+                  await addSystemNotification({
+                    id: `test-notification-${now.getTime()}`,
+                    subtype: 'test',
+                    title,
+                    message,
+                    createdAt: now.toISOString(),
+                    actionTarget: null,
+                    metadata: { type: 'test', timestamp: now.toISOString() },
+                  });
+                }}
               >
-                <View style={[s.actionIconWrap, { backgroundColor: 'rgba(164, 201, 255, 0.1)' }]}>
-                  <Feather name="code" size={18} color={C.secondary} />
-                </View>
-                <Text style={s.actionText}>Developer Mode</Text>
-                <View pointerEvents="none" style={{ marginLeft: 'auto' }}>
-                  <Switch
-                    value={devFocusEnabled}
-                    onValueChange={toggleDevFocus}
-                    trackColor={{ false: '#282a30', true: C.secondary }}
-                    thumbColor="#fff"
-                  />
-                </View>
+                <Feather name="send" size={16} color={C.secondary} />
+                <Text style={s.devBtnText}>Send Test Push Notification</Text>
               </TouchableOpacity>
-              
-              <TouchableOpacity style={s.actionRow} onPress={() => setShowResetModal(true)}>
-                <View style={[s.actionIconWrap, { backgroundColor: 'rgba(255, 180, 171, 0.1)' }]}>
-                  <Feather name="trash-2" size={18} color={C.error} />
-                </View>
-                <Text style={[s.actionText, { color: C.error }]}>Reset All Data</Text>
+
+              {/* Send Test Internal Notification */}
+              <TouchableOpacity
+                style={s.devBtn}
+                activeOpacity={0.8}
+                onPress={async () => {
+                  const now = new Date();
+                  await addSystemNotification({
+                    id: `internal-test-${now.getTime()}`,
+                    type: 'system',
+                    subtype: 'test',
+                    title: 'Internal Test Notification',
+                    message: 'This notification was generated internally and did not use push.',
+                    createdAt: now.toISOString(),
+                    read: false,
+                    status: 'active',
+                    actionTarget: 'Profile',
+                    ctaLabel: 'View Settings',
+                    metadata: { type: 'test', timestamp: now.toISOString() },
+                  });
+                }}
+              >
+                <Feather name="inbox" size={16} color={C.primary} />
+                <Text style={s.devBtnText}>Send Test Internal Notification</Text>
+              </TouchableOpacity>
+
+              {/* Test Income Reminder */}
+              <TouchableOpacity
+                style={s.devBtn}
+                activeOpacity={0.8}
+                onPress={async () => {
+                  const now = new Date();
+                  const title = 'RideExpense Reminder';
+                  const message = 'You earned today? Log it before you forget.';
+                  
+                  const pushed = await triggerPushNotification(title, message, {
+                    actionTarget: 'Add',
+                    actionParams: { presetType: 'income', source: 'dev-test' }
+                  });
+                  
+                  if (!pushed) return;
+
+                  await addSystemNotification({
+                    id: `test-income-reminder-${now.getTime()}`,
+                    type: 'reminder',
+                    subtype: 'income-reminder',
+                    title,
+                    message,
+                    createdAt: now.toISOString(),
+                    read: false,
+                    status: 'active',
+                    actionTarget: 'Add',
+                    actionParams: { presetType: 'income', source: 'dev-test' },
+                    ctaLabel: 'Add Income',
+                    metadata: { type: 'test', timestamp: now.toISOString() },
+                  });
+                }}
+              >
+                <Feather name="dollar-sign" size={16} color={C.tertiary} />
+                <Text style={s.devBtnText}>Test Income Reminder</Text>
+              </TouchableOpacity>
+
+              {/* Test Expense Reminder */}
+              <TouchableOpacity
+                style={s.devBtn}
+                activeOpacity={0.8}
+                onPress={async () => {
+                  const now = new Date();
+                  const title = 'RideExpense Reminder';
+                  const message = 'Fuel expense today? Keep your records accurate.';
+                  
+                  const pushed = await triggerPushNotification(title, message, {
+                    actionTarget: 'Add',
+                    actionParams: { presetType: 'expense', source: 'dev-test' }
+                  });
+                  
+                  if (!pushed) return;
+
+                  await addSystemNotification({
+                    id: `test-expense-reminder-${now.getTime()}`,
+                    type: 'reminder',
+                    subtype: 'expense-reminder',
+                    title,
+                    message,
+                    createdAt: now.toISOString(),
+                    read: false,
+                    status: 'active',
+                    actionTarget: 'Add',
+                    actionParams: { presetType: 'expense', source: 'dev-test' },
+                    ctaLabel: 'Add Expense',
+                    metadata: { type: 'test', timestamp: now.toISOString() },
+                  });
+                }}
+              >
+                <Feather name="credit-card" size={16} color="#f87171" />
+                <Text style={s.devBtnText}>Test Expense Reminder</Text>
+              </TouchableOpacity>
+
+              {/* Test Insight Notification */}
+              <TouchableOpacity
+                style={s.devBtn}
+                activeOpacity={0.8}
+                onPress={async () => {
+                  const now = new Date();
+                  const curMonth = now.getMonth();
+                  const curYear = now.getFullYear();
+                  const mk = `${curYear}-${String(curMonth + 1).padStart(2, '0')}`;
+                  const prevMonth = curMonth === 0 ? 11 : curMonth - 1;
+                  const prevYear = curMonth === 0 ? curYear - 1 : curYear;
+                  const pmk = `${prevYear}-${String(prevMonth + 1).padStart(2, '0')}`;
+                  
+                  const title = 'RideExpense Insight';
+                  const message = 'You saved Rs 4,500 more than last month.';
+                  const actionParams = {
+                    analyticsContext: {
+                      filter: '3M',
+                      targetMonthKey: mk,
+                      comparisonMonthKey: pmk,
+                      targetInsight: 'savings-improved',
+                      targetChart: 'cash-flow',
+                      scrollTo: 'cash-flow',
+                      tooltip: '+ Rs 4,500 saved',
+                    },
+                  };
+                  
+                  const pushed = await triggerPushNotification(title, message, {
+                    actionTarget: 'InsightDetail',
+                    actionParams
+                  });
+                  
+                  if (!pushed) return;
+
+                  await addSystemNotification({
+                    id: `test-insight-${now.getTime()}`,
+                    type: 'insight',
+                    subtype: 'savings-improved',
+                    title,
+                    message,
+                    createdAt: now.toISOString(),
+                    read: false,
+                    status: 'active',
+                    actionTarget: 'InsightDetail',
+                    actionParams,
+                    ctaLabel: 'View Breakdown',
+                    metadata: { type: 'test', timestamp: now.toISOString(), monthKey: mk },
+                  });
+                }}
+              >
+                <Feather name="bar-chart-2" size={16} color={C.primary} />
+                <Text style={s.devBtnText}>Generate Sample Insight Notification</Text>
+              </TouchableOpacity>
+
+              {/* Clear Notification History */}
+              <TouchableOpacity
+                style={s.devBtn}
+                activeOpacity={0.8}
+                onPress={async () => {
+                  await clearAllNotifications();
+                  Alert.alert('Cleared', 'Notification history has been cleared.');
+                }}
+              >
+                <Feather name="trash-2" size={16} color={C.error} />
+                <Text style={s.devBtnText}>Clear Notification History</Text>
               </TouchableOpacity>
             </View>
-
-            {/* Developer Test Notifications — only visible when Developer Mode is ON */}
-            {devFocusEnabled && (
-              <>
-                <Text style={s.sectionLabel}>DEVELOPER TOOLS</Text>
-                <View style={s.sectionCard}>
-                  {/* Send Test Notification */}
-                  <TouchableOpacity
-                    style={s.devBtn}
-                    activeOpacity={0.8}
-                    onPress={async () => {
-                      const now = new Date();
-                      await addSystemNotification({
-                        id: `test-notification-${now.getTime()}`,
-                        subtype: 'test',
-                        title: 'RideExpense Test Notification',
-                        message: 'Push notifications are working correctly on this device.',
-                        createdAt: now.toISOString(),
-                        actionTarget: null,
-                        metadata: { type: 'test', timestamp: now.toISOString() },
-                      });
-                      Alert.alert('✅ Test Notification Sent', 'Check Notification Center to verify.');
-                    }}
-                  >
-                    <Feather name="send" size={16} color={C.secondary} />
-                    <Text style={s.devBtnText}>Send Test Notification</Text>
-                  </TouchableOpacity>
-
-                  {/* Test Income Reminder */}
-                  <TouchableOpacity
-                    style={s.devBtn}
-                    activeOpacity={0.8}
-                    onPress={async () => {
-                      const now = new Date();
-                      await addSystemNotification({
-                        id: `test-income-reminder-${now.getTime()}`,
-                        subtype: 'income-reminder',
-                        title: 'You earned today?',
-                        message: 'Log it before you forget.',
-                        createdAt: now.toISOString(),
-                        actionTarget: 'Add',
-                        actionParams: { presetType: 'income', source: 'dev-test' },
-                        ctaLabel: 'Add Income',
-                        metadata: { type: 'test', timestamp: now.toISOString() },
-                      });
-                      Alert.alert('✅ Income Reminder Sent', 'Check Notification Center to verify.');
-                    }}
-                  >
-                    <Feather name="dollar-sign" size={16} color={C.tertiary} />
-                    <Text style={s.devBtnText}>Test Income Reminder</Text>
-                  </TouchableOpacity>
-
-                  {/* Test Expense Reminder */}
-                  <TouchableOpacity
-                    style={s.devBtn}
-                    activeOpacity={0.8}
-                    onPress={async () => {
-                      const now = new Date();
-                      await addSystemNotification({
-                        id: `test-expense-reminder-${now.getTime()}`,
-                        subtype: 'expense-reminder',
-                        title: 'Fuel expense today?',
-                        message: 'Keep your records accurate.',
-                        createdAt: now.toISOString(),
-                        actionTarget: 'Add',
-                        actionParams: { presetType: 'expense', source: 'dev-test' },
-                        ctaLabel: 'Add Expense',
-                        metadata: { type: 'test', timestamp: now.toISOString() },
-                      });
-                      Alert.alert('✅ Expense Reminder Sent', 'Check Notification Center to verify.');
-                    }}
-                  >
-                    <Feather name="credit-card" size={16} color="#f87171" />
-                    <Text style={s.devBtnText}>Test Expense Reminder</Text>
-                  </TouchableOpacity>
-
-                  {/* Test Insight Notification */}
-                  <TouchableOpacity
-                    style={s.devBtn}
-                    activeOpacity={0.8}
-                    onPress={async () => {
-                      const now = new Date();
-                      const curMonth = now.getMonth();
-                      const curYear = now.getFullYear();
-                      const mk = `${curYear}-${String(curMonth + 1).padStart(2, '0')}`;
-                      const prevMonth = curMonth === 0 ? 11 : curMonth - 1;
-                      const prevYear = curMonth === 0 ? curYear - 1 : curYear;
-                      const pmk = `${prevYear}-${String(prevMonth + 1).padStart(2, '0')}`;
-                      await addSystemNotification({
-                        id: `test-insight-${now.getTime()}`,
-                        subtype: 'savings-improved',
-                        title: 'Savings improved this month',
-                        message: 'You saved Rs 4,500 more than last month.',
-                        createdAt: now.toISOString(),
-                        actionTarget: 'InsightDetail',
-                        actionParams: {
-                          analyticsContext: {
-                            filter: '3M',
-                            targetMonthKey: mk,
-                            comparisonMonthKey: pmk,
-                            targetInsight: 'savings-improved',
-                            targetChart: 'cash-flow',
-                            scrollTo: 'cash-flow',
-                            tooltip: '+ Rs 4,500 saved',
-                          },
-                        },
-                        ctaLabel: 'View Breakdown',
-                        metadata: { type: 'test', timestamp: now.toISOString(), monthKey: mk },
-                      });
-                      Alert.alert('✅ Insight Notification Sent', 'Check Notification Center to verify.');
-                    }}
-                  >
-                    <Feather name="bar-chart-2" size={16} color={C.primary} />
-                    <Text style={s.devBtnText}>Test Insight Notification</Text>
-                  </TouchableOpacity>
-                </View>
-              </>
-            )}
           </>
         )}
 

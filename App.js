@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { DarkTheme, NavigationContainer } from '@react-navigation/native';
+import { DarkTheme, NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
+import * as Notifications from 'expo-notifications';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { View, ActivityIndicator } from 'react-native';
@@ -42,6 +43,16 @@ const SECONDARY_SCREEN_OPTIONS = {
   freezeOnBlur: false,
 };
 
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowAlert: true,
+    shouldPlaySound: true,
+    shouldSetBadge: false,
+  }),
+});
+
+export const navigationRef = createNavigationContainerRef();
+
 function MainTabs() {
   return (
     <Tab.Navigator
@@ -82,6 +93,25 @@ export default function App() {
     check();
   }, []);
 
+  useEffect(() => {
+    const subscription = Notifications.addNotificationResponseReceivedListener(response => {
+      const data = response.notification.request.content.data;
+      if (!navigationRef.isReady()) return;
+      
+      if (data?.actionTarget === 'InsightDetail') {
+        navigationRef.navigate('InsightDetail', { ...data.actionParams });
+      } else if (data?.actionTarget === 'Add') {
+        navigationRef.navigate('Main', {
+          screen: 'Add',
+          params: { ...data.actionParams }
+        });
+      } else {
+        navigationRef.navigate('Notifications');
+      }
+    });
+    return () => subscription.remove();
+  }, []);
+
   if (status === 'loading') {
     return (
       <View style={{ flex: 1, backgroundColor: '#0f1117', justifyContent: 'center', alignItems: 'center' }}>
@@ -95,7 +125,7 @@ export default function App() {
       <MonthProvider>
         <ProfileProvider>
           <NotificationProvider>
-            <NavigationContainer theme={NAV_THEME}>
+            <NavigationContainer ref={navigationRef} theme={NAV_THEME}>
               <Stack.Navigator
                 screenOptions={{
                   headerShown: false,
