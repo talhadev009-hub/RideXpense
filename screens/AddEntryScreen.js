@@ -80,10 +80,11 @@ export default function AddEntryScreen({ navigation, route }) {
   const toastOpacity = useRef(new Animated.Value(0)).current;
   const navTimeout   = useRef(null);
   const temporaryDateRef = useRef(false);
+  const appliedExportMonthTokenRef = useRef(null);
   
   const [toastMsg, setToastMsg] = useState('');
   const { profile } = useProfile();
-  const { refreshNotifications, dismissNotification } = useNotifications();
+  const { refreshNotifications } = useNotifications();
 
   // Track real keyboard height dynamically
   useEffect(() => {
@@ -119,8 +120,15 @@ export default function AddEntryScreen({ navigation, route }) {
       if (navTimeout.current) clearTimeout(navTimeout.current);
       if (temporaryDateRef.current) {
         temporaryDateRef.current = false;
+        appliedExportMonthTokenRef.current = null;
         setDate(nowStr);
-        navigation.setParams({ initialDate: undefined, temporaryDate: undefined, source: undefined });
+        navigation.setParams({
+          exportMonthDate: undefined,
+          exportMonthToken: undefined,
+          initialDate: undefined,
+          temporaryDate: undefined,
+          source: undefined,
+        });
       }
     });
     return unsubscribe;
@@ -140,11 +148,31 @@ export default function AddEntryScreen({ navigation, route }) {
   }, [navigation, route.params?.presetType, vehicle]);
 
   useEffect(() => {
-    const initialDate = route.params?.initialDate;
-    if (typeof initialDate !== 'string') return;
-    setDate(initialDate);
-    temporaryDateRef.current = Boolean(route.params?.temporaryDate);
-  }, [route.params?.initialDate, route.params?.temporaryDate]);
+    const unsubscribe = navigation.addListener('focus', () => {
+      const exportMonthDate = route.params?.exportMonthDate;
+      const exportMonthToken = route.params?.exportMonthToken;
+      if (typeof exportMonthDate === 'string' && exportMonthToken !== appliedExportMonthTokenRef.current) {
+        setDate(exportMonthDate);
+        temporaryDateRef.current = true;
+        appliedExportMonthTokenRef.current = exportMonthToken;
+        return;
+      }
+
+      const initialDate = route.params?.initialDate;
+      if (typeof initialDate === 'string') {
+        setDate(initialDate);
+        temporaryDateRef.current = Boolean(route.params?.temporaryDate);
+      }
+    });
+
+    return unsubscribe;
+  }, [
+    navigation,
+    route.params?.exportMonthDate,
+    route.params?.exportMonthToken,
+    route.params?.initialDate,
+    route.params?.temporaryDate,
+  ]);
 
 
 
@@ -168,16 +196,24 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
       const pad = (n) => n.toString().padStart(2, '0');
       setDate(`${new Date().getFullYear()}-${pad(new Date().getMonth() + 1)}-${pad(new Date().getDate())}`);
       temporaryDateRef.current = false;
+      appliedExportMonthTokenRef.current = null;
       showToast('Entry saved successfully!');
 
-      // Auto-dismiss the source reminder notification if this was opened from a CTA
-      const sourceId = route.params?._sourceNotificationId;
-      if (sourceId) {
-        dismissNotification(sourceId);
-        navigation.setParams({ _sourceNotificationId: undefined });
-      }
-      if (route.params?.initialDate || route.params?.temporaryDate) {
-        navigation.setParams({ initialDate: undefined, temporaryDate: undefined, source: undefined });
+      if (
+        route.params?.exportMonthDate ||
+        route.params?.exportMonthToken ||
+        route.params?.initialDate ||
+        route.params?.temporaryDate ||
+        route.params?._sourceNotificationId
+      ) {
+        navigation.setParams({
+          exportMonthDate: undefined,
+          exportMonthToken: undefined,
+          initialDate: undefined,
+          temporaryDate: undefined,
+          _sourceNotificationId: undefined,
+          source: undefined,
+        });
       }
 
       navTimeout.current = setTimeout(() => navigation.goBack(), 1200);

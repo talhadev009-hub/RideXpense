@@ -15,6 +15,8 @@ export const NOTIFICATION_TIMING = {
 };
 
 const MAX_INSIGHTS_PER_MONTH = 3;
+const MAX_INCOME_REMINDERS_PER_MONTH = 3;
+const INSIGHT_CHANGE_THRESHOLD = 10;
 
 function pad(value) {
   return String(value).padStart(2, '0');
@@ -55,24 +57,6 @@ function getMonthName(year, month) {
   return new Date(year, month, 1).toLocaleString('en', { month: 'long' });
 }
 
-function parseEntryDate(dateString) {
-  if (typeof dateString !== 'string') return null;
-  const parsed = new Date(`${dateString}T00:00:00`);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
-}
-
-function getWeekStart(date) {
-  const next = startOfDay(date);
-  const weekday = next.getDay();
-  const diff = weekday === 0 ? -6 : 1 - weekday;
-  next.setDate(next.getDate() + diff);
-  return next;
-}
-
-function getWeekKey(date) {
-  return getDayKey(getWeekStart(date));
-}
-
 function getMonthEntries(entries, month, year) {
   const key = getMonthKey(year, month);
   return entries.filter((entry) => typeof entry?.date === 'string' && entry.date.startsWith(key));
@@ -100,9 +84,26 @@ function sumCategory(entries, type, categoryNames) {
   }, 0);
 }
 
+function formatRs(value) {
+  return Math.round(Math.abs(value)).toLocaleString('en');
+}
+
+function getPercentChange(current, previous) {
+  if (!previous || previous <= 0) return null;
+  return Math.round(((current - previous) / previous) * 100);
+}
+
+function exceedsInsightThreshold(current, previous) {
+  const percent = getPercentChange(current, previous);
+  return percent !== null && Math.abs(percent) > INSIGHT_CHANGE_THRESHOLD;
+}
+
 function createNotificationRecord(notification, notificationsEnabled) {
   return {
     read: false,
+    status: 'active',
+    completedAt: null,
+    viewedAt: null,
     actionParams: {},
     metadata: {},
     ...notification,
@@ -111,6 +112,14 @@ function createNotificationRecord(notification, notificationsEnabled) {
       ...notification.metadata,
     },
   };
+}
+
+export function isNotificationActive(notification) {
+  if (!notification) return false;
+  if (notification.type === NOTIFICATION_TYPE.system) return false;
+  if (notification.type === NOTIFICATION_TYPE.reminder) return notification.status !== 'completed';
+  if (notification.type === NOTIFICATION_TYPE.insight) return !notification.read && notification.status !== 'viewed';
+  return !notification.read;
 }
 
 function buildAnalyticsContext({
@@ -153,6 +162,9 @@ function buildInsightNotifications(entries, now) {
   const previousExpenseWindow = recentMonths
     .map(({ month, year }) => calculateTotals(getMonthEntries(entries, month, year)).expense)
     .filter((value) => value > 0);
+  const previousIncomeWindow = recentMonths
+    .map(({ month, year }) => calculateTotals(getMonthEntries(entries, month, year)).income)
+    .filter((value) => value > 0);
   const averageRecentExpense = previousExpenseWindow.length
     ? previousExpenseWindow.reduce((sum, value) => sum + value, 0) / previousExpenseWindow.length
     : 0;
@@ -161,8 +173,8 @@ function buildInsightNotifications(entries, now) {
   const previousMonthName = getMonthName(previous.year, previous.month);
   const candidates = [];
 
-  if (previousFuel >= 200 && currentFuel >= previousFuel * 1.15 && currentFuel - previousFuel >= 150) {
-    const percent = Math.round(((currentFuel - previousFuel) / previousFuel) * 100);
+  if (previousFuel >= 200 && currentFuel > previousFuel && exceedsInsightThreshold(currentFuel, previousFuel)) {
+    const percent = getPercentChange(currentFuel, previousFuel);
     candidates.push({
       priority: 100,
       id: `insight-fuel-increase-${currentMonthKey}`,
@@ -185,13 +197,14 @@ function buildInsightNotifications(entries, now) {
           tooltip: `+${percent}% vs ${previousMonthName}`,
         }),
       },
-      ctaLabel: 'See Breakdown',
+      ctaLabel: 'View Breakdown',
       metadata: { monthKey: currentMonthKey, comparisonMonthKey: previousMonthKey, percent },
     });
   }
 
-  if (currentSavings > 0 && currentSavings > previousSavings && currentSavings - previousSavings >= 250) {
+  if (currentSavings > 0 && previousSavings > 0 && currentSavings > previousSavings && exceedsInsightThreshold(currentSavings, previousSavings)) {
     const improvement = Math.round(currentSavings - previousSavings);
+    const percent = getPercentChange(currentSavings, previousSavings);
     candidates.push({
       priority: 90,
       id: `insight-savings-improved-${currentMonthKey}`,
@@ -212,13 +225,41 @@ function buildInsightNotifications(entries, now) {
           tooltip: `+ Rs ${improvement.toLocaleString('en')} saved`,
         }),
       },
-      ctaLabel: 'View Analytics',
-      metadata: { monthKey: currentMonthKey, comparisonMonthKey: previousMonthKey, improvement },
+      ctaLabel: 'View Breakdown',
+      metadata: { monthKey: currentMonthKey, comparisonMonthKey: previousMonthKey, improvement, percent },
     });
   }
 
-  if (averageRecentExpense >= 500 && currentTotals.expense >= averageRecentExpense * 1.2 && currentTotals.expense - averageRecentExpense >= 250) {
-    const percent = Math.round(((currentTotals.expense - averageRecentExpense) / averageRecentExpense) * 100);
+  if (previousSavings > 0 && currentSavings < previousSavings && exceedsInsightThreshold(currentSavings, previousSavings)) {
+    const decline = Math.round(previousSavings - currentSavings);
+    const percent = Math.abs(getPercentChange(currentSavings, previousSavings));
+    candidates.push({
+      priority: 86,
+      id: `insight-savings-decreased-${currentMonthKey}`,
+      type: NOTIFICATION_TYPE.insight,
+      subtype: 'savings-decreased',
+      title: 'Savings decreased this month',
+      message: `Savings are down ${percent}% compared to ${previousMonthName}.`,
+      createdAt: now.toISOString(),
+      actionTarget: 'InsightDetail',
+      actionParams: {
+        analyticsContext: buildAnalyticsContext({
+          filter: '3M',
+          targetMonthKey: currentMonthKey,
+          comparisonMonthKey: previousMonthKey,
+          targetInsight: 'savings-decreased',
+          targetChart: 'cash-flow',
+          scrollTo: 'cash-flow',
+          tooltip: `- Rs ${decline.toLocaleString('en')} saved`,
+        }),
+      },
+      ctaLabel: 'View Breakdown',
+      metadata: { monthKey: currentMonthKey, comparisonMonthKey: previousMonthKey, decline, percent },
+    });
+  }
+
+  if (averageRecentExpense >= 500 && currentTotals.expense > averageRecentExpense && exceedsInsightThreshold(currentTotals.expense, averageRecentExpense)) {
+    const percent = getPercentChange(currentTotals.expense, averageRecentExpense);
     candidates.push({
       priority: 80,
       id: `insight-expense-spike-${currentMonthKey}`,
@@ -238,13 +279,42 @@ function buildInsightNotifications(entries, now) {
           tooltip: `+${percent}% over average`,
         }),
       },
-      ctaLabel: 'Review Trends',
+      ctaLabel: 'View Breakdown',
       metadata: { monthKey: currentMonthKey, percent },
     });
   }
 
-  if (previousTotals.income >= 500 && currentTotals.income <= previousTotals.income * 0.88 && previousTotals.income - currentTotals.income >= 250) {
-    const percent = Math.round(((previousTotals.income - currentTotals.income) / previousTotals.income) * 100);
+  if (previousTotals.income >= 500 && currentTotals.income > previousTotals.income && exceedsInsightThreshold(currentTotals.income, previousTotals.income)) {
+    const percent = getPercentChange(currentTotals.income, previousTotals.income);
+    candidates.push({
+      priority: 76,
+      id: `insight-income-increase-${currentMonthKey}`,
+      type: NOTIFICATION_TYPE.insight,
+      subtype: 'income-increase',
+      title: 'Earnings are trending upward',
+      message: `Income increased by ${percent}% compared to ${previousMonthName}.`,
+      createdAt: now.toISOString(),
+      actionTarget: 'InsightDetail',
+      actionParams: {
+        analyticsContext: buildAnalyticsContext({
+          filter: '3M',
+          targetMonthKey: currentMonthKey,
+          comparisonMonthKey: previousMonthKey,
+          targetInsight: 'income-increase',
+          targetChart: 'cash-flow',
+          scrollTo: 'cash-flow',
+          catType: 'income',
+          category: 'Earnings',
+          tooltip: `+${percent}% vs ${previousMonthName}`,
+        }),
+      },
+      ctaLabel: 'View Breakdown',
+      metadata: { monthKey: currentMonthKey, comparisonMonthKey: previousMonthKey, percent },
+    });
+  }
+
+  if (previousTotals.income >= 500 && currentTotals.income < previousTotals.income && exceedsInsightThreshold(currentTotals.income, previousTotals.income)) {
+    const percent = Math.abs(getPercentChange(currentTotals.income, previousTotals.income));
     candidates.push({
       priority: 70,
       id: `insight-income-drop-${currentMonthKey}`,
@@ -267,28 +337,55 @@ function buildInsightNotifications(entries, now) {
           tooltip: `-${percent}% vs ${previousMonthName}`,
         }),
       },
-      ctaLabel: 'View Analytics',
+      ctaLabel: 'View Breakdown',
       metadata: { monthKey: currentMonthKey, comparisonMonthKey: previousMonthKey, percent },
+    });
+  }
+
+  const previousBestIncome = previousIncomeWindow.length ? Math.max(...previousIncomeWindow) : 0;
+  if (previousBestIncome >= 500 && currentTotals.income > previousBestIncome && exceedsInsightThreshold(currentTotals.income, previousBestIncome)) {
+    const percent = getPercentChange(currentTotals.income, previousBestIncome);
+    candidates.push({
+      priority: 68,
+      id: `insight-new-monthly-record-${currentMonthKey}`,
+      type: NOTIFICATION_TYPE.insight,
+      subtype: 'new-monthly-record',
+      title: 'New monthly earning record',
+      message: `This is your strongest income month recently at Rs ${formatRs(currentTotals.income)}.`,
+      createdAt: now.toISOString(),
+      actionTarget: 'InsightDetail',
+      actionParams: {
+        analyticsContext: buildAnalyticsContext({
+          filter: '6M',
+          targetMonthKey: currentMonthKey,
+          targetInsight: 'new-monthly-record',
+          targetChart: 'cash-flow',
+          scrollTo: 'cash-flow',
+          catType: 'income',
+          category: 'Earnings',
+          tooltip: `+${percent}% over recent best`,
+        }),
+      },
+      ctaLabel: 'View Breakdown',
+      metadata: { monthKey: currentMonthKey, percent },
     });
   }
 
   return candidates.sort((a, b) => b.priority - a.priority);
 }
 
-function buildReminderNotifications(entries, now) {
+function buildReminderNotifications(entries, now, existingNotifications = []) {
   const dayKey = getDayKey(now);
-  const weekKey = getWeekKey(now);
   const monthKey = getMonthKey(now.getFullYear(), now.getMonth());
   const todayEntries = entries.filter((entry) => entry?.date === dayKey);
   const currentMonthEntries = getMonthEntries(entries, now.getMonth(), now.getFullYear());
   const hasExpenseToday = todayEntries.some((entry) => entry?.type === 'expense');
-  const weekStart = getWeekStart(now);
-  const weekEntries = entries.filter((entry) => {
-    const parsed = parseEntryDate(entry?.date);
-    return parsed && parsed >= weekStart && parsed <= now;
-  });
-  const hasIncomeThisWeek = weekEntries.some((entry) => entry?.type === 'income');
-  const weekdayFromMonday = (now.getDay() + 6) % 7;
+  const hasIncomeToday = todayEntries.some((entry) => entry?.type === 'income');
+  const incomeReminderCount = existingNotifications.filter((item) => (
+    item?.type === NOTIFICATION_TYPE.reminder
+    && (item?.subtype === 'income-reminder' || item?.actionParams?.presetType === 'income')
+    && (item?.metadata?.monthKey === monthKey || item?.createdAt?.startsWith(monthKey))
+  )).length;
   const lastDayOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
   const daysRemainingInMonth = lastDayOfMonth - now.getDate();
   const candidates = [];
@@ -297,9 +394,9 @@ function buildReminderNotifications(entries, now) {
     candidates.push({
       id: `reminder-expense-today-${dayKey}`,
       type: NOTIFICATION_TYPE.reminder,
-      subtype: 'expense-today',
-      title: 'Spent something today?',
-      message: 'Log it now while it\'s still fresh — small entries now save confusion later.',
+      subtype: 'expense-reminder',
+      title: 'Fuel expense today?',
+      message: 'Keep your records updated before the day gets busy.',
       createdAt: now.toISOString(),
       actionTarget: 'Add',
       actionParams: { presetType: 'expense', source: 'notification-reminder' },
@@ -308,18 +405,18 @@ function buildReminderNotifications(entries, now) {
     });
   }
 
-  if (!hasIncomeThisWeek && weekdayFromMonday >= 3) {
+  if (!hasIncomeToday && now.getHours() >= 17 && incomeReminderCount < MAX_INCOME_REMINDERS_PER_MONTH) {
     candidates.push({
-      id: `reminder-income-week-${weekKey}`,
+      id: `reminder-income-${dayKey}`,
       type: NOTIFICATION_TYPE.reminder,
-      subtype: 'income-week',
-      title: 'You\'re earning well this week',
-      message: 'Add your latest income before it slips your mind — keeps your reports accurate.',
+      subtype: 'income-reminder',
+      title: 'You earned today?',
+      message: 'Log it before you forget so your monthly report stays accurate.',
       createdAt: now.toISOString(),
       actionTarget: 'Add',
       actionParams: { presetType: 'income', source: 'notification-reminder' },
       ctaLabel: 'Add Income',
-      metadata: { weekKey },
+      metadata: { dayKey, monthKey },
     });
   }
 
@@ -425,7 +522,8 @@ export function buildSystemNotification({
     title,
     message,
     createdAt,
-    read: false,
+    read: true,
+    status: 'history',
     actionTarget,
     actionParams,
     ctaLabel,
@@ -450,10 +548,6 @@ export function generateNotifications({
     (item) => item?.type === NOTIFICATION_TYPE.insight && typeof item.createdAt === 'string' && item.createdAt.startsWith(currentMonthKey),
   ).length;
 
-  if (!safeEntries.length) {
-    return nextNotifications.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-  }
-
   const pushIfNew = (notification, { limitInsights = false } = {}) => {
     if (!notification?.id || notificationsById.has(notification.id)) return;
     if (limitInsights && insightsThisMonth >= MAX_INSIGHTS_PER_MONTH) return;
@@ -471,7 +565,7 @@ export function generateNotifications({
   }
 
   if (includeReminders) {
-    buildReminderNotifications(safeEntries, now).forEach((notification) => {
+    buildReminderNotifications(safeEntries, now, existing).forEach((notification) => {
       pushIfNew(notification);
     });
   }
@@ -480,25 +574,21 @@ export function generateNotifications({
 }
 
 export function buildNotificationSections(notifications, now = new Date()) {
-  const todayStart = startOfDay(now);
-  const weekStart = getWeekStart(now);
   const sections = [
-    { title: 'Today', data: [] },
-    { title: 'Earlier This Week', data: [] },
-    { title: 'Older', data: [] },
+    { title: 'Active', data: [] },
+    { title: 'History', data: [] },
   ];
 
   notifications.forEach((notification) => {
-    const createdAt = new Date(notification.createdAt);
-    if (createdAt >= todayStart) {
+    if (isNotificationActive(notification)) {
       sections[0].data.push(notification);
       return;
     }
-    if (createdAt >= weekStart) {
-      sections[1].data.push(notification);
-      return;
-    }
-    sections[2].data.push(notification);
+    sections[1].data.push(notification);
+  });
+
+  sections.forEach((section) => {
+    section.data.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   });
 
   return sections.filter((section) => section.data.length > 0);

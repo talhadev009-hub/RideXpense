@@ -685,8 +685,8 @@ export default function ExportScreen({ navigation, route }) {
     navigation.navigate('Main', {
       screen: 'Add',
       params: {
-        initialDate: addDate,
-        temporaryDate: true,
+        exportMonthDate: addDate,
+        exportMonthToken: `${year}-${month}-${Date.now()}`,
         source: 'export-empty-state',
       },
     });

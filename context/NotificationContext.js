@@ -6,6 +6,7 @@ import {
   createDefaultNotificationRuntime,
   finalizeNotificationRuntime,
   generateNotifications,
+  isNotificationActive,
   markRuntimeForDataChange,
   NOTIFICATION_STORAGE_KEYS,
   NOTIFICATION_TIMING,
@@ -21,6 +22,8 @@ export const NotificationContext = createContext({
   toggleNotifications: () => {},
   markAsRead: () => {},
   markAllAsRead: () => {},
+  completeNotification: () => {},
+  markNotificationViewed: () => {},
   dismissNotification: () => {},
   refreshNotifications: async () => {},
   addSystemNotification: async () => {},
@@ -158,14 +161,71 @@ export function NotificationProvider({ children }) {
     });
   }, [persistNotifications]);
 
+  const completeNotification = useCallback(async (id) => {
+    if (!id) return;
+    const timestamp = new Date().toISOString();
+    setNotifications((current) => {
+      let changed = false;
+      const next = current.map((notification) => {
+        if (notification.id !== id || notification.status === 'completed') return notification;
+        changed = true;
+        return {
+          ...notification,
+          read: true,
+          readAt: notification.readAt || timestamp,
+          status: 'completed',
+          completedAt: timestamp,
+        };
+      });
+      if (changed) {
+        notificationsRef.current = next;
+        persistNotifications(next).catch(() => {});
+      }
+      return changed ? next : current;
+    });
+  }, [persistNotifications]);
+
+  const markNotificationViewed = useCallback(async (id) => {
+    if (!id) return;
+    const timestamp = new Date().toISOString();
+    setNotifications((current) => {
+      let changed = false;
+      const next = current.map((notification) => {
+        if (notification.id !== id || notification.status === 'viewed') return notification;
+        changed = true;
+        return {
+          ...notification,
+          read: true,
+          readAt: notification.readAt || timestamp,
+          status: 'viewed',
+          viewedAt: timestamp,
+        };
+      });
+      if (changed) {
+        notificationsRef.current = next;
+        persistNotifications(next).catch(() => {});
+      }
+      return changed ? next : current;
+    });
+  }, [persistNotifications]);
+
   const markAllAsRead = useCallback(async () => {
     setNotifications((current) => {
-      const hasUnread = current.some((notification) => !notification.read);
+      const hasUnread = current.some((notification) => (
+        notification.type !== 'reminder' && !notification.read
+      ));
       if (!hasUnread) return current;
       const timestamp = new Date().toISOString();
-      const next = current.map((notification) => (
-        notification.read ? notification : { ...notification, read: true, readAt: timestamp }
-      ));
+      const next = current.map((notification) => {
+        if (notification.type === 'reminder' || notification.read) return notification;
+        return {
+          ...notification,
+          read: true,
+          readAt: timestamp,
+          status: notification.type === 'insight' ? 'viewed' : notification.status,
+          viewedAt: notification.type === 'insight' ? timestamp : notification.viewedAt,
+        };
+      });
       notificationsRef.current = next;
       persistNotifications(next).catch(() => {});
       return next;
@@ -317,7 +377,11 @@ export function NotificationProvider({ children }) {
   }, [appIsActive, hydrated, refreshNotifications, runtime.lastDataChangeAt, runtime.pendingInsightEvaluation]);
 
   const unreadCount = useMemo(
-    () => notifications.reduce((count, notification) => count + (notification.read ? 0 : 1), 0),
+    () => notifications.reduce((count, notification) => {
+      if (!isNotificationActive(notification)) return count;
+      if (notification.metadata?.deliveryEligible === false) return count;
+      return count + 1;
+    }, 0),
     [notifications],
   );
 
@@ -329,6 +393,8 @@ export function NotificationProvider({ children }) {
     toggleNotifications,
     markAsRead,
     markAllAsRead,
+    completeNotification,
+    markNotificationViewed,
     dismissNotification,
     refreshNotifications,
     addSystemNotification,
@@ -341,6 +407,8 @@ export function NotificationProvider({ children }) {
     toggleNotifications,
     markAsRead,
     markAllAsRead,
+    completeNotification,
+    markNotificationViewed,
     dismissNotification,
     refreshNotifications,
     addSystemNotification,

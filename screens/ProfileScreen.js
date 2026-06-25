@@ -1,5 +1,5 @@
 import React, { useState, useContext } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Switch, Modal, Pressable, TextInput, Image, Alert, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Switch, Modal, Pressable, TextInput, Image, Alert, ActivityIndicator, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Feather, Ionicons } from '@expo/vector-icons';
@@ -12,6 +12,8 @@ const C = {
   surface: '#1e1f26',
   surfaceHigh: '#282a30',
   primary: '#c0c1ff',
+  secondary: '#a4c9ff',
+  tertiary: '#4de082',
   textPrimary: '#e2e2eb',
   textMuted: '#c7c4d7',
   textDim: '#908fa0',
@@ -20,7 +22,7 @@ const C = {
 
 export default function ProfileScreen({ navigation }) {
   const { profile, updateName, pickImage, profileImage, setProfile, setProfileImage, updateReportPreferences } = useProfile();
-  const { notificationsEnabled, toggleNotifications, resetNotificationState } = useNotifications();
+  const { notificationsEnabled, toggleNotifications, resetNotificationState, addSystemNotification, refreshNotifications } = useNotifications();
   const { setMonth, setYear } = useContext(MonthContext);
   const [showNameModal, setShowNameModal] = useState(false);
   const [tempName, setTempName] = useState(profile?.name || 'Driver');
@@ -99,7 +101,7 @@ export default function ProfileScreen({ navigation }) {
         <Text style={s.headerTitle}>Settings</Text>
       </View>
 
-      <View style={s.content}>
+      <ScrollView style={s.content} contentContainerStyle={{ paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
         
         {/* Profile Info Section */}
         <View style={s.sectionCard}>
@@ -178,9 +180,9 @@ export default function ProfileScreen({ navigation }) {
                 onPress={() => toggleDevFocus(!devFocusEnabled)}
               >
                 <View style={[s.actionIconWrap, { backgroundColor: 'rgba(164, 201, 255, 0.1)' }]}>
-                  <Feather name="layers" size={18} color={C.secondary} />
+                  <Feather name="code" size={18} color={C.secondary} />
                 </View>
-                <Text style={s.actionText}>Insight Detail Screen</Text>
+                <Text style={s.actionText}>Developer Mode</Text>
                 <View pointerEvents="none" style={{ marginLeft: 'auto' }}>
                   <Switch
                     value={devFocusEnabled}
@@ -198,10 +200,128 @@ export default function ProfileScreen({ navigation }) {
                 <Text style={[s.actionText, { color: C.error }]}>Reset All Data</Text>
               </TouchableOpacity>
             </View>
+
+            {/* Developer Test Notifications — only visible when Developer Mode is ON */}
+            {devFocusEnabled && (
+              <>
+                <Text style={s.sectionLabel}>DEVELOPER TOOLS</Text>
+                <View style={s.sectionCard}>
+                  {/* Send Test Notification */}
+                  <TouchableOpacity
+                    style={s.devBtn}
+                    activeOpacity={0.8}
+                    onPress={async () => {
+                      const now = new Date();
+                      await addSystemNotification({
+                        id: `test-notification-${now.getTime()}`,
+                        subtype: 'test',
+                        title: 'RideExpense Test Notification',
+                        message: 'Push notifications are working correctly on this device.',
+                        createdAt: now.toISOString(),
+                        actionTarget: null,
+                        metadata: { type: 'test', timestamp: now.toISOString() },
+                      });
+                      Alert.alert('✅ Test Notification Sent', 'Check Notification Center to verify.');
+                    }}
+                  >
+                    <Feather name="send" size={16} color={C.secondary} />
+                    <Text style={s.devBtnText}>Send Test Notification</Text>
+                  </TouchableOpacity>
+
+                  {/* Test Income Reminder */}
+                  <TouchableOpacity
+                    style={s.devBtn}
+                    activeOpacity={0.8}
+                    onPress={async () => {
+                      const now = new Date();
+                      await addSystemNotification({
+                        id: `test-income-reminder-${now.getTime()}`,
+                        subtype: 'income-reminder',
+                        title: 'You earned today?',
+                        message: 'Log it before you forget.',
+                        createdAt: now.toISOString(),
+                        actionTarget: 'Add',
+                        actionParams: { presetType: 'income', source: 'dev-test' },
+                        ctaLabel: 'Add Income',
+                        metadata: { type: 'test', timestamp: now.toISOString() },
+                      });
+                      Alert.alert('✅ Income Reminder Sent', 'Check Notification Center to verify.');
+                    }}
+                  >
+                    <Feather name="dollar-sign" size={16} color={C.tertiary} />
+                    <Text style={s.devBtnText}>Test Income Reminder</Text>
+                  </TouchableOpacity>
+
+                  {/* Test Expense Reminder */}
+                  <TouchableOpacity
+                    style={s.devBtn}
+                    activeOpacity={0.8}
+                    onPress={async () => {
+                      const now = new Date();
+                      await addSystemNotification({
+                        id: `test-expense-reminder-${now.getTime()}`,
+                        subtype: 'expense-reminder',
+                        title: 'Fuel expense today?',
+                        message: 'Keep your records accurate.',
+                        createdAt: now.toISOString(),
+                        actionTarget: 'Add',
+                        actionParams: { presetType: 'expense', source: 'dev-test' },
+                        ctaLabel: 'Add Expense',
+                        metadata: { type: 'test', timestamp: now.toISOString() },
+                      });
+                      Alert.alert('✅ Expense Reminder Sent', 'Check Notification Center to verify.');
+                    }}
+                  >
+                    <Feather name="credit-card" size={16} color="#f87171" />
+                    <Text style={s.devBtnText}>Test Expense Reminder</Text>
+                  </TouchableOpacity>
+
+                  {/* Test Insight Notification */}
+                  <TouchableOpacity
+                    style={s.devBtn}
+                    activeOpacity={0.8}
+                    onPress={async () => {
+                      const now = new Date();
+                      const curMonth = now.getMonth();
+                      const curYear = now.getFullYear();
+                      const mk = `${curYear}-${String(curMonth + 1).padStart(2, '0')}`;
+                      const prevMonth = curMonth === 0 ? 11 : curMonth - 1;
+                      const prevYear = curMonth === 0 ? curYear - 1 : curYear;
+                      const pmk = `${prevYear}-${String(prevMonth + 1).padStart(2, '0')}`;
+                      await addSystemNotification({
+                        id: `test-insight-${now.getTime()}`,
+                        subtype: 'savings-improved',
+                        title: 'Savings improved this month',
+                        message: 'You saved Rs 4,500 more than last month.',
+                        createdAt: now.toISOString(),
+                        actionTarget: 'InsightDetail',
+                        actionParams: {
+                          analyticsContext: {
+                            filter: '3M',
+                            targetMonthKey: mk,
+                            comparisonMonthKey: pmk,
+                            targetInsight: 'savings-improved',
+                            targetChart: 'cash-flow',
+                            scrollTo: 'cash-flow',
+                            tooltip: '+ Rs 4,500 saved',
+                          },
+                        },
+                        ctaLabel: 'View Breakdown',
+                        metadata: { type: 'test', timestamp: now.toISOString(), monthKey: mk },
+                      });
+                      Alert.alert('✅ Insight Notification Sent', 'Check Notification Center to verify.');
+                    }}
+                  >
+                    <Feather name="bar-chart-2" size={16} color={C.primary} />
+                    <Text style={s.devBtnText}>Test Insight Notification</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            )}
           </>
         )}
 
-      </View>
+      </ScrollView>
 
       {/* Name Edit Modal */}
       <Modal visible={showNameModal} transparent animationType="fade">
@@ -419,5 +539,22 @@ const s = StyleSheet.create({
     borderRadius: 12,
     paddingVertical: 14,
     alignItems: 'center',
+  },
+  devBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    backgroundColor: C.bg,
+    borderRadius: 14,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderColor: C.surfaceHigh,
+  },
+  devBtnText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: C.textPrimary,
   },
 });

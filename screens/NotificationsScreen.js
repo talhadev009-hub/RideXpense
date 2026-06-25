@@ -15,6 +15,7 @@ import { useNotifications } from '../context/NotificationContext';
 import {
   buildNotificationSections,
   formatNotificationTimestamp,
+  isNotificationActive,
   NOTIFICATION_TYPE,
 } from '../utils/notifications';
 
@@ -139,10 +140,11 @@ function EmptyState() {
 export default function NotificationsScreen({ navigation }) {
   const {
     notifications,
-    unreadCount,
     hydrated,
+    completeNotification,
     markAsRead,
     markAllAsRead,
+    markNotificationViewed,
     refreshNotifications,
   } = useNotifications();
   const isScrolling = useRef(false);
@@ -173,13 +175,24 @@ export default function NotificationsScreen({ navigation }) {
     [notifications],
   );
 
+  const centerStats = useMemo(() => {
+    const active = notifications.filter(isNotificationActive).length;
+    const history = Math.max(0, notifications.length - active);
+    return { active, history };
+  }, [notifications]);
+
+  const canMarkAllAsRead = useMemo(
+    () => notifications.some((notification) => notification.type !== NOTIFICATION_TYPE.reminder && !notification.read),
+    [notifications],
+  );
+
   const openNotification = useCallback(async (notification) => {
-    await markAsRead(notification.id);
     if (!notification.actionTarget) return;
 
     // Insight notifications → dedicated detail screen
     // Catches both new (actionTarget: 'InsightDetail') and legacy (actionTarget: 'Reports') insight notifications
     if (notification.type === NOTIFICATION_TYPE.insight) {
+      await markNotificationViewed(notification.id);
       navigation.navigate('InsightDetail', {
         title: notification.title,
         message: notification.message,
@@ -187,12 +200,22 @@ export default function NotificationsScreen({ navigation }) {
         ...notification.actionParams,
       });
     } else if (notification.actionTarget === 'ExportCenter') {
+      if (notification.type === NOTIFICATION_TYPE.reminder) {
+        await completeNotification(notification.id);
+      } else {
+        await markAsRead(notification.id);
+      }
       navigation.navigate('ExportCenter', {
         ...notification.actionParams,
         _sourceNotificationId: notification.id,
       });
     } else {
       // Reminder/system notifications → route through tab system
+      if (notification.type === NOTIFICATION_TYPE.reminder) {
+        await completeNotification(notification.id);
+      } else {
+        await markAsRead(notification.id);
+      }
       navigation.navigate('Main', {
         screen: notification.actionTarget,
         params: {
@@ -201,7 +224,7 @@ export default function NotificationsScreen({ navigation }) {
         },
       });
     }
-  }, [markAsRead, navigation]);
+  }, [completeNotification, markAsRead, markNotificationViewed, navigation]);
 
   const renderItem = useCallback(
     ({ item, index }) => (
@@ -232,11 +255,11 @@ export default function NotificationsScreen({ navigation }) {
         <View style={s.headerCenter}>
           <Text style={s.headerTitle}>Notification Center</Text>
           <Text style={s.headerSub}>
-            {notifications.length ? `${notifications.length} in history` : 'Local notification history'}
+            {notifications.length ? `${centerStats.active} active • ${centerStats.history} history` : 'Local notification history'}
           </Text>
         </View>
 
-        {unreadCount > 0 ? (
+        {canMarkAllAsRead ? (
           <TouchableOpacity onPress={markAllAsRead} style={s.markAllBtn} activeOpacity={0.85}>
             <Text style={s.markAllText}>Mark all</Text>
           </TouchableOpacity>
