@@ -1,0 +1,395 @@
+import React, { useState, useCallback, useContext, useEffect, useRef } from 'react';
+import {
+  View, Text, ScrollView, TouchableOpacity,
+  StyleSheet, Modal, Pressable, Animated
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useFocusEffect, useRoute } from '@react-navigation/native';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { MonthContext } from '../context/MonthContext';
+import { useNotifications } from '../context/NotificationContext';
+import { getMonthlyEntries } from '../utils/analytics';
+import ProfileHeader from '../components/ProfileHeader';
+import MonthYearPickerModal from '../components/MonthYearPickerModal';
+
+
+const C = {
+  bg:          '#111319',
+  surfaceHigh: '#282a30',
+  surfaceLow:  '#191b22',
+  surface:     '#1e1f26',
+  primary:     '#c0c1ff',
+  tertiary:    '#4de082',
+  error:       '#ffb4ab',
+  secondary:   '#a4c9ff',
+  textPrimary: '#e2e2eb',
+  textMuted:   '#c7c4d7',
+  textDim:     '#908fa0',
+  amber:       '#fbbf24',
+};
+
+const CAT_ICONS = {
+  Petrol:             'gas-station',
+  Fuel:               'gas-station',
+  'Oil Change':       'oil',
+  'Car Wash':         'car-wash',
+  Food:               'food',
+  Maintenance:        'wrench',
+  'Bike Maintenance': 'motorbike',
+  Puncture:           'tire',
+  'Ride Earnings':    'car',
+  Earnings:          'car',
+  Bonus:              'star',
+  Other:              'dots-horizontal',
+};
+
+const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+
+function mLabel(y, m) {
+  return new Date(y,m,1).toLocaleString('en', { month:'long', year:'numeric' });
+}
+
+function sumT(arr, t) {
+  return arr.filter(e=>e.type===t).reduce((s,e)=>s+e.amount, 0);
+}
+
+function smartDate(dateStr, entryId) {
+  const entryDate = new Date(dateStr+'T00:00:00');
+  const today = new Date(); today.setHours(0,0,0,0);
+  const yesterday = new Date(today); yesterday.setDate(yesterday.getDate()-1);
+  let timeStr = '';
+  if (entryId && entryId > 1000000000000) {
+    const t = new Date(entryId);
+    timeStr = t.toLocaleTimeString('en', { hour:'numeric', minute:'2-digit', hour12:true });
+  } else {
+    timeStr = entryDate.toLocaleString('en', { day:'numeric', month:'short' });
+  }
+  if (entryDate.getTime() === today.getTime()) return `Today, ${timeStr}`;
+  if (entryDate.getTime() === yesterday.getTime()) return `Yesterday, ${timeStr}`;
+  return `${entryDate.toLocaleString('en',{weekday:'short'})} ${entryDate.getDate()}, ${timeStr}`;
+}
+
+export default function HistoryScreen({ navigation }) {
+  const now = new Date();
+  const route = useRoute();
+  const { selectedMonth, selectedYear, setMonth, setYear } = useContext(MonthContext);
+  const { refreshNotifications } = useNotifications();
+  const [entries, setEntries] = useState([]);
+  const [showMonthModal, setShowMonthModal] = useState(false);
+  const [localMonth, setLocalMonth] = useState(() => {
+    if (
+      route.params?.fromReports &&
+      typeof route.params.selectedMonth === 'number'
+    ) {
+      return route.params.selectedMonth;
+    }
+    return selectedMonth;
+  });
+  const [localYear, setLocalYear] = useState(() => {
+    if (
+      route.params?.fromReports &&
+      typeof route.params.selectedYear === 'number'
+    ) {
+      return route.params.selectedYear;
+    }
+    return selectedYear;
+    return selectedYear;
+  });
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [pendingDeleteId, setPendingDeleteId] = useState(null);
+  const [isReportsView, setIsReportsView] = useState(() => Boolean(route.params?.fromReports));
+  const toastOpacity = useRef(new Animated.Value(0)).current;
+  const [toastMsg, setToastMsg] = useState('');
+
+  const showToast = useCallback((msg) => {
+    setToastMsg(msg);
+    toastOpacity.stopAnimation();
+    Animated.sequence([
+      Animated.timing(toastOpacity, { toValue: 1, duration: 300, useNativeDriver: true }),
+      Animated.delay(2000),
+      Animated.timing(toastOpacity, { toValue: 0, duration: 400, useNativeDriver: true }),
+    ]).start();
+  }, [toastOpacity]);
+
+  const load = useCallback(async () => {
+    try {
+      const data = await AsyncStorage.getItem('rt_entries');
+      setEntries(data ? JSON.parse(data) : []);
+    } catch (e) {
+      setEntries([]);
+    }
+  }, []);
+
+  useFocusEffect(useCallback(() => {
+    load();
+
+    return () => {
+      setIsReportsView(false);
+    };
+  }, [load]));
+
+  useEffect(() => {
+    if (
+      route.params?.fromReports &&
+      typeof route.params.selectedMonth === 'number' &&
+      typeof route.params.selectedYear === 'number'
+    ) {
+      setLocalMonth(route.params.selectedMonth);
+      setLocalYear(route.params.selectedYear);
+      setIsReportsView(true);
+      navigation.setParams({
+        selectedMonth: undefined,
+        selectedYear: undefined,
+        fromReports: false,
+      });
+    }
+  }, [
+    navigation,
+    route.params?.fromReports,
+    route.params?.selectedMonth,
+    route.params?.selectedYear,
+  ]);
+
+  useEffect(() => {
+    if (!isReportsView) {
+      setLocalMonth(selectedMonth);
+      setLocalYear(selectedYear);
+    }
+  }, [selectedMonth, selectedYear, isReportsView]);
+
+  const changeMonth = (d) => {
+    let nm = localMonth + d, ny = localYear;
+    if (nm > 11) { nm=0; ny++; }
+    if (nm < 0)  { nm=11; ny--; }
+    if (ny > now.getFullYear() || (ny === now.getFullYear() && nm > now.getMonth())) return;
+
+    setLocalMonth(nm);
+    setLocalYear(ny);
+
+    if (!isReportsView) {
+      setMonth(nm);
+      setYear(ny);
+    }
+  };
+
+  const selectMonth = (month, year) => {
+    setLocalMonth(month);
+    setLocalYear(year);
+
+    if (!isReportsView) {
+      setMonth(month);
+      setYear(year);
+    }
+
+    setShowMonthModal(false);
+  };
+
+  const del = (id) => {
+    setPendingDeleteId(id);
+    setShowDeleteModal(true);
+  };
+
+  const closeDeleteModal = () => {
+    setShowDeleteModal(false);
+    setPendingDeleteId(null);
+  };
+
+  const confirmDelete = async () => {
+    if (pendingDeleteId === null) return;
+    const updated = entries.filter(e=>e.id!==pendingDeleteId);
+    await AsyncStorage.setItem('rt_entries', JSON.stringify(updated));
+    await refreshNotifications(updated, { reason: 'data-change' });
+    setEntries(updated);
+    closeDeleteModal();
+    showToast('Entry deleted successfully!');
+  };
+
+  const cur    = getMonthlyEntries(entries, localMonth, localYear);
+  const sorted = [...cur].sort((a,b)=>b.id - a.id);
+  const inc    = sumT(cur,'income');
+  const exp    = sumT(cur,'expense');
+  return (
+    <SafeAreaView style={{ flex:1, backgroundColor:C.bg }}>
+      <Animated.View style={[s.toast, { opacity: toastOpacity }]} pointerEvents="none">
+        <Ionicons name="checkmark-circle" size={16} color="#4de082" />
+        <Text style={s.toastTxt}>{toastMsg}</Text>
+      </Animated.View>
+
+      <ProfileHeader />
+
+      <ScrollView
+        contentContainerStyle={{ paddingHorizontal:16, paddingBottom:80 }}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Month navigation â€” tap label opens picker */}
+        <View style={s.monthRow}>
+          <TouchableOpacity onPress={() => changeMonth(-1)} style={s.monthArrowBtn} hitSlop={10}>
+            <Ionicons name="chevron-back" size={20} color={C.textMuted} />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => setShowMonthModal(true)}>
+            <Text style={s.monthLabel}>{mLabel(localYear, localMonth)}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity 
+            onPress={() => changeMonth(1)} 
+            style={s.monthArrowBtn} 
+            disabled={localYear === now.getFullYear() && localMonth === now.getMonth()}
+            hitSlop={10}
+          >
+            <Ionicons 
+              name="chevron-forward" 
+              size={20} 
+              color={localYear === now.getFullYear() && localMonth === now.getMonth() ? '#464554' : C.textMuted} 
+            />
+          </TouchableOpacity>
+        </View>
+
+        {/* Summary cards */}
+        <View style={s.summaryRow}>
+          <View style={s.summaryCard}>
+            <Text style={s.summaryLabel}>INCOME</Text>
+            <View style={{ flexDirection:'row', alignItems:'baseline', gap:2, marginTop:8 }}>
+              <Text style={[s.summaryCurrency, { color:C.tertiary }]}>Rs </Text>
+              <Text style={[s.summaryVal, { color:C.tertiary }]}>{Math.round(inc).toLocaleString('en')}</Text>
+            </View>
+          </View>
+          <View style={s.summaryCard}>
+            <Text style={s.summaryLabel}>EXPENSE</Text>
+            <View style={{ flexDirection:'row', alignItems:'baseline', gap:2, marginTop:8 }}>
+              <Text style={[s.summaryCurrency, { color:C.error }]}>-Rs </Text>
+              <Text style={[s.summaryVal, { color:C.error }]}>{Math.round(exp).toLocaleString('en')}</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Entries list */}
+        <View style={s.listWrap}>
+          {sorted.length ? sorted.map(e => {
+            const isInc = e.type==='income';
+            return (
+              <View key={e.id} style={s.entryCard}>
+                {/* Icon â€” same style as Dashboard */}
+                <View style={[s.iconWrap, { backgroundColor: isInc ? '#0267b840' : '#93000a40' }]}>
+                  <MaterialCommunityIcons
+                    name={CAT_ICONS[e.category] || 'dots-horizontal'}
+                    size={22}
+                    color={isInc ? C.tertiary : C.error}
+                  />
+                </View>
+                {/* Text */}
+                <View style={{ flex:1 }}>
+                  <Text style={s.entryTitle}>{e.note || e.category}</Text>
+                  <Text style={s.entrySub}>{smartDate(e.date, e.id)}</Text>
+                </View>
+                {/* Amount + delete */}
+                <View style={{ alignItems:'flex-end', gap:6 }}>
+                  <Text style={[s.entryAmt, { color: isInc ? C.tertiary : C.error }]}>
+                    {isInc ? '' : '-'}Rs {Math.round(e.amount).toLocaleString('en')}
+                  </Text>
+                  <TouchableOpacity onPress={() => del(e.id)} hitSlop={8}>
+                    <Ionicons name="close" size={16} color={C.textDim} />
+                  </TouchableOpacity>
+                </View>
+              </View>
+            );
+          }) : (
+            <View style={s.emptyWrap}>
+              <MaterialCommunityIcons name="clipboard-text-outline" size={40} color={C.textDim} />
+              <Text style={s.emptyText}>No entries this month</Text>
+            </View>
+          )}
+        </View>
+      </ScrollView>
+
+      {/* Month Picker Modal */}
+      <MonthYearPickerModal
+        visible={showMonthModal}
+        selectedMonth={localMonth}
+        selectedYear={localYear}
+        onClose={() => setShowMonthModal(false)}
+        onSelect={selectMonth}
+      />
+
+      <Modal visible={showDeleteModal} transparent animationType="fade">
+        <Pressable style={s.modalOverlay} onPress={closeDeleteModal}>
+          <Pressable style={s.deleteModalCard} onPress={e => e.stopPropagation()}>
+            <Text style={s.deleteModalText}>Delete this entry?</Text>
+            <View style={s.deleteActions}>
+              <TouchableOpacity style={[s.deleteBtn, s.deleteBtnCancel]} onPress={closeDeleteModal}>
+                <Text style={s.deleteBtnCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[s.deleteBtn, s.deleteBtnDelete]} onPress={confirmDelete}>
+                <Text style={s.deleteBtnDeleteText}>Delete</Text>
+              </TouchableOpacity>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+    </SafeAreaView>
+  );
+}
+
+const s = StyleSheet.create({
+  // Header
+  header: { flexDirection:'row', alignItems:'center', paddingHorizontal:16, paddingVertical:12, gap:10 },
+  avatarCircle: { width:42, height:42, borderRadius:21, backgroundColor:'#33343b', alignItems:'center', justifyContent:'center', borderWidth:2, borderColor:'#c0c1ff40' },
+  avatarText: { color:'#c0c1ff', fontSize:18, fontWeight:'700' },
+  headerTitle: { fontSize:18, fontWeight:'700', color:'#e2e2eb' },
+  bellWrap: { width:38, height:38, borderRadius:19, backgroundColor:'#1e1f26', alignItems:'center', justifyContent:'center' },
+  // Month row
+  monthRow: { flexDirection:'row', alignItems:'center', justifyContent:'space-between', backgroundColor:C.surfaceLow, borderRadius:16, paddingVertical:6, paddingHorizontal:8, marginBottom:16 },
+  monthArrowBtn: { padding:8, borderRadius:999 },
+  monthLabel: { fontSize:16, fontWeight:'600', color:C.primary },
+  // Summary
+  summaryRow: { flexDirection:'row', gap:12, marginBottom:16 },
+  summaryCard: { flex:1, backgroundColor:'#282a30', borderRadius:18, padding:16 },
+  summaryLabel: { fontSize:10, fontWeight:'500', color:'#c7c4d7', letterSpacing:0.5, textTransform:'uppercase' },
+  summaryCurrency: { fontSize:14, fontWeight:'600' },
+  summaryVal: { fontSize:24, fontWeight:'700', letterSpacing:-0.5 },
+  // List
+  listWrap: { gap:8 },
+  entryCard: { backgroundColor:'#282a30', borderRadius:18, padding:14, flexDirection:'row', alignItems:'center', gap:12 },
+  iconWrap: { width:48, height:48, borderRadius:14, alignItems:'center', justifyContent:'center' },
+  entryTitle: { fontSize:15, fontWeight:'600', color:'#e2e2eb' },
+  entrySub: { fontSize:12, color:'#818cf8', fontWeight:'500', marginTop:3 },
+  entryAmt: { fontSize:16, fontWeight:'700', letterSpacing:-0.3 },
+  // Empty state
+  emptyWrap: { alignItems:'center', paddingVertical:48, gap:12 },
+  emptyText: { color:'#908fa0', fontSize:14 },
+  // Modal
+  modalOverlay: { flex:1, backgroundColor:'#00000088', justifyContent:'center', alignItems:'center' },
+  modalCard: { backgroundColor:'#1e1f26', borderRadius:24, padding:24, width:'90%', borderWidth:1, borderColor:'#282a30' },
+  modalTitle: { fontSize:18, fontWeight:'700', color:'#e2e2eb', marginBottom:16 },
+  yearRow: { flexDirection:'row', alignItems:'center', justifyContent:'center', gap:24, marginBottom:20 },
+  yearTxt: { fontSize:20, fontWeight:'700', color:'#e2e2eb', minWidth:60, textAlign:'center' },
+  monthGrid: { flexDirection:'row', flexWrap:'wrap', gap:10, justifyContent:'center' },
+  monthChip: { width:'28%', paddingVertical:12, borderRadius:14, backgroundColor:'#282a30', alignItems:'center' },
+  monthChipActive: { backgroundColor:'#c0c1ff' },
+  monthChipTxt: { fontSize:14, fontWeight:'500', color:'#e2e2eb' },
+  deleteModalCard: { backgroundColor:'#1e1f26', borderRadius:20, padding:20, width:'78%', borderWidth:1, borderColor:'#282a30' },
+  deleteModalText: { fontSize:16, fontWeight:'600', color:'#e2e2eb', textAlign:'center', marginBottom:16 },
+  deleteActions: { flexDirection:'row', gap:10 },
+  deleteBtn: { flex:1, paddingVertical:12, borderRadius:12, alignItems:'center' },
+  deleteBtnCancel: { backgroundColor:'#282a30' },
+  deleteBtnDelete: { backgroundColor:'#93000a40', borderWidth:1, borderColor:'#ffb4ab30' },
+  deleteBtnCancelText: { color:'#c7c4d7', fontWeight:'600' },
+  deleteBtnDeleteText: { color:'#ffb4ab', fontWeight:'700' },
+  toast: {
+    position:'absolute',
+    bottom:100,
+    alignSelf:'center',
+    zIndex:999,
+    elevation:10,
+    backgroundColor:'#1e1f26',
+    borderRadius:999,
+    paddingHorizontal:16,
+    paddingVertical:10,
+    borderWidth:1,
+    borderColor:'#4de08240',
+    flexDirection:'row',
+    alignItems:'center',
+    gap:8,
+  },
+  toastTxt: { color:'#4de082', fontSize:13, fontWeight:'600' },
+});

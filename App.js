@@ -1,0 +1,135 @@
+import React, { useEffect, useState } from 'react';
+import { DarkTheme, NavigationContainer } from '@react-navigation/native';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { View, ActivityIndicator } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import DashboardScreen from './screens/DashboardScreen';
+import AddEntryScreen from './screens/AddEntryScreen';
+import HistoryScreen from './screens/HistoryScreen';
+import ReportsScreen from './screens/ReportsScreen';
+import ProfileScreen from './screens/ProfileScreen';
+import AppHubScreen from './screens/AppHubScreen';
+import NotificationsScreen from './screens/NotificationsScreen';
+import UtilityInfoScreen from './screens/UtilityInfoScreen';
+import InsightDetailScreen from './screens/InsightDetailScreen';
+import ExportScreen from './screens/ExportScreen';
+import ReportPreferencesScreen from './screens/ReportPreferencesScreen';
+import OnboardingScreen from './screens/OnboardingScreen';
+import { MonthProvider } from './context/MonthContext';
+import { NotificationProvider } from './context/NotificationContext';
+import { ProfileProvider } from './context/ProfileContext';
+import CustomTabBar from './components/CustomTabBar';
+
+const NAV_THEME = {
+  ...DarkTheme,
+  colors: {
+    ...DarkTheme.colors,
+    primary: '#c0c1ff',
+    background: '#0f1117',
+    card: '#0f1117',
+    text: '#e2e2eb',
+    border: '#252840',
+    notification: '#ef4444',
+  },
+};
+
+const Tab = createBottomTabNavigator();
+const Stack = createNativeStackNavigator();
+const SECONDARY_SCREEN_OPTIONS = {
+  presentation: 'card',
+  freezeOnBlur: false,
+};
+
+function MainTabs() {
+  return (
+    <Tab.Navigator
+      tabBar={props => <CustomTabBar {...props} />}
+      screenOptions={{
+        headerShown: false,
+        tabBarShowLabel: false,
+        sceneStyle: { backgroundColor: '#0f1117' },
+      }}
+    >
+      <Tab.Screen name="Dashboard" component={DashboardScreen} />
+      <Tab.Screen name="History" component={HistoryScreen} />
+      <Tab.Screen name="Add" component={AddEntryScreen} />
+      <Tab.Screen name="Reports" component={ReportsScreen} />
+      <Tab.Screen name="Profile" component={ProfileScreen} />
+    </Tab.Navigator>
+  );
+}
+
+export default function App() {
+  const [status, setStatus] = useState('loading'); // 'loading' | 'onboarding' | 'main'
+
+  useEffect(() => {
+    const check = async () => {
+      try {
+        const profile = await AsyncStorage.getItem('rt_profile');
+        console.log('Profile found:', profile);
+        if (profile !== null && profile !== undefined) {
+          setStatus('main');
+        } else {
+          setStatus('onboarding');
+        }
+      } catch (e) {
+        console.log('Error reading profile:', e);
+        setStatus('onboarding');
+      }
+    };
+    check();
+  }, []);
+
+  if (status === 'loading') {
+    return (
+      <View style={{ flex: 1, backgroundColor: '#0f1117', justifyContent: 'center', alignItems: 'center' }}>
+        <ActivityIndicator size="large" color="#818cf8" />
+      </View>
+    );
+  }
+
+  return (
+    <SafeAreaProvider style={{ backgroundColor: '#0f1117' }}>
+      <MonthProvider>
+        <ProfileProvider>
+          <NotificationProvider>
+            <NavigationContainer theme={NAV_THEME}>
+              <Stack.Navigator
+                screenOptions={{
+                  headerShown: false,
+                  animation: 'slide_from_right',
+                  gestureEnabled: true,
+                  freezeOnBlur: false,
+                  contentStyle: { backgroundColor: '#0f1117' },
+                }}
+              >
+                {status === 'onboarding' ? (
+                  <Stack.Screen name="Onboarding">
+                    {props => (
+                      <OnboardingScreen
+                        {...props}
+                        onDone={() => setStatus('main')}
+                      />
+                    )}
+                  </Stack.Screen>
+                ) : (
+                  <>
+                    <Stack.Screen name="Main" component={MainTabs} />
+                    <Stack.Screen name="AppHub" component={AppHubScreen} options={SECONDARY_SCREEN_OPTIONS} />
+                    <Stack.Screen name="Notifications" component={NotificationsScreen} options={SECONDARY_SCREEN_OPTIONS} />
+                    <Stack.Screen name="ExportCenter" component={ExportScreen} options={SECONDARY_SCREEN_OPTIONS} />
+                    <Stack.Screen name="ReportPreferences" component={ReportPreferencesScreen} options={SECONDARY_SCREEN_OPTIONS} />
+                    <Stack.Screen name="UtilityInfo" component={UtilityInfoScreen} options={SECONDARY_SCREEN_OPTIONS} />
+                    <Stack.Screen name="InsightDetail" component={InsightDetailScreen} options={SECONDARY_SCREEN_OPTIONS} />
+                  </>
+                )}
+              </Stack.Navigator>
+            </NavigationContainer>
+          </NotificationProvider>
+        </ProfileProvider>
+      </MonthProvider>
+    </SafeAreaProvider>
+  );
+}

@@ -1,0 +1,118 @@
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as ImagePicker from 'expo-image-picker';
+
+const ProfileContext = createContext({});
+const DEFAULT_REPORT_PREFERENCES = {
+  showProfilePhoto: true,
+  showDriverType: true,
+  showPlatform: true,
+};
+
+export function ProfileProvider({ children }) {
+  const [profile, setProfile]           = useState({ name: 'Driver', vehicle: 'car', rideApp: '' });
+  const [profileImage, setProfileImage] = useState(null);
+  const [reportPreferences, setReportPreferences] = useState(DEFAULT_REPORT_PREFERENCES);
+  const profileRef = useRef(profile);
+  const reportPreferencesRef = useRef(reportPreferences);
+
+  useEffect(() => {
+    profileRef.current = profile;
+  }, [profile]);
+
+  useEffect(() => {
+    reportPreferencesRef.current = reportPreferences;
+  }, [reportPreferences]);
+
+  useEffect(() => {
+    let mounted = true;
+    const load = async () => {
+      try {
+        const prof = await AsyncStorage.getItem('rt_profile');
+        if (prof && mounted) {
+          const parsed = JSON.parse(prof);
+          setProfile(prev => {
+            const isDefault =
+              prev?.name === 'Driver' &&
+              prev?.vehicle === 'car' &&
+              !prev?.rideApp;
+            // Do not overwrite in-memory updates that happened before hydration completed.
+            const next = isDefault ? { ...prev, ...parsed } : prev;
+            profileRef.current = next;
+            return next;
+          });
+        }
+        const img = await AsyncStorage.getItem('rt_profile_image');
+        if (img && mounted) setProfileImage(img);
+        const prefs = await AsyncStorage.getItem('rt_report_preferences');
+        if (prefs && mounted) {
+          const nextPreferences = {
+            ...DEFAULT_REPORT_PREFERENCES,
+            ...JSON.parse(prefs),
+          };
+          reportPreferencesRef.current = nextPreferences;
+          setReportPreferences(nextPreferences);
+        }
+      } catch (e) {}
+    };
+    load();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const updateName = async (name) => {
+    const updated = { ...profileRef.current, name: name.trim() };
+    profileRef.current = updated;
+    setProfile(updated);
+    await AsyncStorage.setItem('rt_profile', JSON.stringify(updated));
+  };
+
+  const pickImage = async () => {
+    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (status !== 'granted') { alert('Permission needed to pick image'); return false; }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.5,
+    });
+    if (!result.canceled) {
+      const uri = result.assets[0].uri;
+      await AsyncStorage.setItem('rt_profile_image', uri);
+      setProfileImage(uri);
+      return true;
+    }
+    return false;
+  };
+
+  const updateReportPreferences = async (updates) => {
+    const next = {
+      ...DEFAULT_REPORT_PREFERENCES,
+      ...reportPreferencesRef.current,
+      ...updates,
+    };
+    reportPreferencesRef.current = next;
+    setReportPreferences(next);
+    await AsyncStorage.setItem('rt_report_preferences', JSON.stringify(next));
+  };
+
+  return (
+    <ProfileContext.Provider value={{
+      profile,
+      setProfile,
+      profileImage,
+      setProfileImage,
+      reportPreferences,
+      updateName,
+      pickImage,
+      updateReportPreferences,
+    }}>
+      {children}
+    </ProfileContext.Provider>
+  );
+}
+
+export function useProfile() {
+  return useContext(ProfileContext);
+}

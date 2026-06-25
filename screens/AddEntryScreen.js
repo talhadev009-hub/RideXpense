@@ -1,0 +1,370 @@
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  View, Text, TextInput, TouchableOpacity,
+  ScrollView, StyleSheet, Animated, Keyboard,
+  Platform, KeyboardAvoidingView
+} from 'react-native';
+import { Ionicons, Feather, MaterialCommunityIcons } from '@expo/vector-icons';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import DatePickerModal from '../components/DatePickerModal';
+import { useProfile } from '../context/ProfileContext';
+import { useNotifications } from '../context/NotificationContext';
+
+const C = {
+  bg:             '#111319',
+  surfaceHigh:    '#282a30',
+  surfaceLow:     '#191b22',
+  surfaceHighest: '#33343b',
+  primary:        '#c0c1ff',
+  tertiary:       '#4de082',
+  error:          '#ffb4ab',
+  secondary:      '#a4c9ff',
+  textPrimary:    '#e2e2eb',
+  textMuted:      '#c7c4d7',
+  textDim:        '#908fa0',
+};
+
+const CATS_INC = [
+  { label: 'Earnings', icon: 'car' },
+  { label: 'Bonus',    icon: 'star' },
+  { label: 'Other',    icon: 'dots-horizontal' },
+];
+
+const CATS_CAR = [
+  { label: 'Fuel',        icon: 'gas-station' },
+  { label: 'Maintenance', icon: 'wrench' },
+  { label: 'Food',        icon: 'food' },
+  { label: 'Car Wash',    icon: 'car-wash' },
+  { label: 'Other',       icon: 'dots-horizontal' },
+];
+
+const CATS_BIKE = [
+  { label: 'Fuel',        icon: 'gas-station' },
+  { label: 'Maintenance', icon: 'wrench' },
+  { label: 'Food',        icon: 'food' },
+  { label: 'Puncture',    icon: 'tire' },
+  { label: 'Other',       icon: 'dots-horizontal' },
+];
+
+function formatDateDisplay(d) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  
+  let selected;
+  if (typeof d === 'string') {
+    const [y, m, day] = d.split('-');
+    selected = new Date(y, m - 1, day);
+  } else {
+    selected = new Date(d);
+  }
+  selected.setHours(0, 0, 0, 0);
+
+  const diff = Math.round((today - selected) / 86400000);
+  if (diff === 0) return 'Today, ' + selected.toLocaleString('en', { day: 'numeric', month: 'long' });
+  if (diff === 1) return 'Yesterday, ' + selected.toLocaleString('en', { day: 'numeric', month: 'long' });
+  return selected.toLocaleString('en', { weekday: 'short', day: 'numeric', month: 'long' });
+}
+
+export default function AddEntryScreen({ navigation, route }) {
+  const [type, setType]             = useState('expense');
+  const [amount, setAmount]         = useState('');
+  const [amountError, setAmountError] = useState(false);
+  const [cat, setCat]               = useState('Fuel');
+  const pad = (n) => n.toString().padStart(2, '0');
+  const nowStr = `${new Date().getFullYear()}-${pad(new Date().getMonth() + 1)}-${pad(new Date().getDate())}`;
+  const [date, setDate]             = useState(nowStr);
+  const [showPicker, setShowPicker] = useState(false);
+  const [note, setNote]             = useState('');
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const toastOpacity = useRef(new Animated.Value(0)).current;
+  const navTimeout   = useRef(null);
+  const temporaryDateRef = useRef(false);
+  
+  const [toastMsg, setToastMsg] = useState('');
+  const { profile } = useProfile();
+  const { refreshNotifications, dismissNotification } = useNotifications();
+
+  // Track real keyboard height dynamically
+  useEffect(() => {
+    const showSub = Keyboard.addListener('keyboardDidShow', e => {
+      setKeyboardHeight(e.endCoordinates.height);
+    });
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+      setKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  const showToast = (msg) => {
+    setToastMsg(msg);
+    Animated.sequence([
+      Animated.timing(toastOpacity, { toValue: 1, duration: 300, useNativeDriver: true }),
+      Animated.delay(2000),
+      Animated.timing(toastOpacity, { toValue: 0, duration: 400, useNativeDriver: true }),
+    ]).start();
+  };
+
+  const vehicle = profile?.vehicle || 'car';
+
+  useEffect(() => {
+    return () => { if (navTimeout.current) clearTimeout(navTimeout.current); };
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = navigation.addListener('blur', () => {
+      if (navTimeout.current) clearTimeout(navTimeout.current);
+      if (temporaryDateRef.current) {
+        temporaryDateRef.current = false;
+        setDate(nowStr);
+        navigation.setParams({ initialDate: undefined, temporaryDate: undefined, source: undefined });
+      }
+    });
+    return unsubscribe;
+  }, [navigation, nowStr]);
+
+  const switchType = (t) => {
+    setType(t);
+    const expCats = vehicle === 'bike' ? CATS_BIKE : CATS_CAR;
+    setCat(t === 'income' ? CATS_INC[0].label : expCats[0].label);
+  };
+
+  useEffect(() => {
+    const presetType = route.params?.presetType;
+    if (presetType !== 'expense' && presetType !== 'income') return;
+    switchType(presetType);
+    navigation.setParams({ presetType: undefined });
+  }, [navigation, route.params?.presetType, vehicle]);
+
+  useEffect(() => {
+    const initialDate = route.params?.initialDate;
+    if (typeof initialDate !== 'string') return;
+    setDate(initialDate);
+    temporaryDateRef.current = Boolean(route.params?.temporaryDate);
+  }, [route.params?.initialDate, route.params?.temporaryDate]);
+
+
+
+  const save = async () => {
+    const amt = parseFloat(amount);
+if (!amt || amt <= 0) { setAmountError(true); return; }
+    try {
+      const existing = await AsyncStorage.getItem('rt_entries');
+      const entries  = existing ? JSON.parse(existing) : [];
+      entries.push({
+        id:       Date.now(),
+        type,
+        amount:   amt,
+        category: cat,
+        date:     date,
+        note,
+      });
+      await AsyncStorage.setItem('rt_entries', JSON.stringify(entries));
+      await refreshNotifications(entries, { reason: 'data-change' });
+      setAmount(''); setNote(''); 
+      const pad = (n) => n.toString().padStart(2, '0');
+      setDate(`${new Date().getFullYear()}-${pad(new Date().getMonth() + 1)}-${pad(new Date().getDate())}`);
+      temporaryDateRef.current = false;
+      showToast('Entry saved successfully!');
+
+      // Auto-dismiss the source reminder notification if this was opened from a CTA
+      const sourceId = route.params?._sourceNotificationId;
+      if (sourceId) {
+        dismissNotification(sourceId);
+        navigation.setParams({ _sourceNotificationId: undefined });
+      }
+      if (route.params?.initialDate || route.params?.temporaryDate) {
+        navigation.setParams({ initialDate: undefined, temporaryDate: undefined, source: undefined });
+      }
+
+      navTimeout.current = setTimeout(() => navigation.goBack(), 1200);
+    } catch (e) {
+      console.log('Save error:', e);
+    }
+  };
+
+  const cats     = type === 'income' ? CATS_INC : (vehicle === 'bike' ? CATS_BIKE : CATS_CAR);
+
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
+
+      {/* Toast */}
+      <Animated.View style={[s.toast, { opacity: toastOpacity }]} pointerEvents="none">
+        <Ionicons name="checkmark-circle" size={16} color="#4de082" />
+        <Text style={s.toastTxt}>{toastMsg}</Text>
+      </Animated.View>
+
+      {/* Header */}
+      <View style={s.cleanHeader}>
+        <TouchableOpacity onPress={() => navigation.goBack()} style={{ padding: 4 }}>
+          <Ionicons name="close" size={28} color={C.textPrimary} />
+        </TouchableOpacity>
+        <Text style={s.cleanHeaderTitle}>Add Entry</Text>
+      </View>
+
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'padding'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
+      >
+        <ScrollView
+          
+          contentContainerStyle={{
+            paddingHorizontal: 16,
+            paddingBottom: keyboardHeight > 0 ? keyboardHeight : 12,
+          }}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="none"
+        >
+          {/* Toggle */}
+          <View style={s.toggle}>
+            <TouchableOpacity
+              style={[s.toggleBtn, type === 'expense' && s.toggleExpenseActive]}
+              onPress={() => switchType('expense')}
+            >
+              <Text style={[s.toggleTxt, type === 'expense' && s.toggleExpenseTxtActive]}>
+                Expense
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[s.toggleBtn, type === 'income' && s.toggleIncomeActive]}
+              onPress={() => switchType('income')}
+            >
+              <Text style={[s.toggleTxt, type === 'income' && s.toggleIncomeTxtActive]}>
+                Income
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Amount */}
+          <View style={s.amountCard}>
+            <Text style={s.amountLabel}>AMOUNT</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center' }}>
+              <Text style={s.amountRs}>₨</Text>
+              <TextInput
+                style={s.amountInput}
+                value={amount}
+                onChangeText={v => { setAmount(v); setAmountError(false); }}
+                keyboardType="numeric"
+                placeholder="0"
+                placeholderTextColor="#464554"
+              />
+            </View>
+            <View style={[s.amountLine, amount && { backgroundColor: C.primary }]} />
+            {amountError && (
+              <Text style={s.errorTxt}>Please enter an amount</Text>
+            )}
+          </View>
+
+          {/* Category */}
+          <Text style={s.fieldLabel}>CATEGORY</Text>
+          <View style={s.catWrap}>
+            {cats.map(c => (
+              <TouchableOpacity
+                key={c.label}
+                style={[s.catChip, cat === c.label && s.catChipActive]}
+                onPress={() => setCat(c.label)}
+              >
+                <MaterialCommunityIcons name={c.icon} size={18} color={cat === c.label ? '#d6e5ff' : '#c7c4d7'} />
+                <Text style={[s.catChipTxt, cat === c.label && s.catChipTxtActive]}>
+                  {c.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          {/* Date */}
+          <Text style={s.fieldLabel}>DATE</Text>
+          <TouchableOpacity style={s.dateBtn} onPress={() => setShowPicker(true)}>
+            <Feather name="calendar" size={18} color={C.textDim} />
+            <Text style={s.dateTxt}>{formatDateDisplay(date)}</Text>
+            <Feather name="chevron-right" size={18} color={C.textDim} style={{ marginLeft: 'auto' }} />
+          </TouchableOpacity>
+
+          <DatePickerModal
+            visible={showPicker}
+            onClose={() => setShowPicker(false)}
+            onSelectDate={(d) => setDate(d)}
+            initialDate={date}
+          />
+
+          {/* Note */}
+          <View style={s.noteCard}>
+            <Feather name="edit-3" size={18} color={C.textDim} />
+            <TextInput
+              style={s.noteInput}
+              value={note}
+              onChangeText={setNote}
+              placeholder="Add a note... (optional)"
+              placeholderTextColor="#555e6e"
+              multiline
+
+            />
+          </View>
+        </ScrollView>
+
+        {/* Save button — always visible above keyboard */}
+        <View style={s.saveWrap}>
+          <TouchableOpacity
+            style={s.saveBtn}
+            onPress={() => { Keyboard.dismiss(); save(); }}
+          >
+            <Feather name="check" size={20} color="#0d0096" />
+            <Text style={s.saveTxt}>Save Entry</Text>
+          </TouchableOpacity>
+        </View>
+
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const s = StyleSheet.create({
+  toast: {
+    position: 'absolute', bottom: 100, alignSelf: 'center',
+    zIndex: 999, elevation: 10, backgroundColor: '#1e1f26',
+    borderRadius: 999, paddingHorizontal: 16, paddingVertical: 10,
+    borderWidth: 1, borderColor: '#4de08240',
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+  },
+  toastTxt: { color: '#4de082', fontSize: 13, fontWeight: '600' },
+
+  cleanHeader: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12, gap: 12 },
+  cleanHeaderTitle: { fontSize: 20, fontWeight: '700', color: '#e2e2eb' },
+
+  toggle: { flexDirection: 'row', backgroundColor: '#191b22', borderRadius: 14, padding: 4, gap: 4, marginBottom: 16 },
+  toggleBtn: { flex: 1, paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
+  toggleExpenseActive: { backgroundColor: 'rgba(248,113,113,0.1)' },
+  toggleIncomeActive:  { backgroundColor: 'rgba(74,222,128,0.1)' },
+  toggleTxt:              { fontSize: 14, fontWeight: '500', color: '#c7c4d7' },
+  toggleExpenseTxtActive: { color: '#f87171', fontWeight: '700' },
+  toggleIncomeTxtActive:  { color: '#4ade80', fontWeight: '700' },
+
+  amountCard: { backgroundColor: '#282a30', borderRadius: 18, padding: 20, alignItems: 'center', marginBottom: 20, overflow: 'hidden' },
+  amountLabel: { fontSize: 10, fontWeight: '500', color: '#c7c4d7', letterSpacing: 0.5, textTransform: 'uppercase', marginBottom: 8 },
+  amountRs: { fontSize: 26, fontWeight: '700', color: '#c7c4d7', marginRight: 8 },
+  amountInput: { fontSize: 52, fontWeight: '800', color: '#e2e2eb', letterSpacing: -1, textAlign: 'center', minWidth: 120 },
+  amountLine: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 2, backgroundColor: 'transparent' },
+  errorTxt: { color: '#ffb4ab', fontSize: 12, marginTop: 6, letterSpacing: 0.3 },
+
+  fieldLabel: { fontSize: 10, fontWeight: '500', color: '#c7c4d7', letterSpacing: 0.5, textTransform: 'uppercase', marginBottom: 10, paddingHorizontal: 2 },
+  catWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 16 },
+  catChip: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#282a30', paddingVertical: 10, paddingHorizontal: 16, borderRadius: 999 },
+  catChipActive: { backgroundColor: '#0267b8' },
+  catChipTxt: { fontSize: 13, fontWeight: '500', color: '#c7c4d7' },
+  catChipTxtActive: { color: '#d6e5ff' },
+
+  dateBtn: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#33343b', borderRadius: 14, paddingHorizontal: 16, paddingVertical: 14, marginBottom: 12 },
+  dateTxt: { fontSize: 14, fontWeight: '500', color: '#e2e2eb', flex: 1 },
+
+noteCard: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#33343b', borderRadius: 14, padding: 14, marginBottom: 12 },
+  noteInput: { flex: 1, fontSize: 14, color: '#e2e2eb', minHeight: 60 },
+
+  saveWrap: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 16, backgroundColor: '#111319' },
+  saveBtn: { backgroundColor: '#c0c1ff', borderRadius: 16, paddingVertical: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
+  saveTxt: { fontSize: 17, fontWeight: '700', color: '#0d0096' },
+});

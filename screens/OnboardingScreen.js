@@ -1,0 +1,591 @@
+import React, { useState, useRef, useEffect } from 'react';
+import {
+  View, Text, TextInput, TouchableOpacity,
+  StyleSheet, Dimensions, Animated, Easing, Image, Alert, ActivityIndicator
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
+import { useProfile } from '../context/ProfileContext';
+
+const W = Dimensions.get('window').width;
+const H = Dimensions.get('window').height;
+
+const C = {
+  bg:          '#0e0f17',
+  surface:     '#181922',
+  surfaceHigh: '#21222e',
+  primary:     '#c0c1ff',
+  primaryDim:  '#6366f1',
+  text:        '#e8eaf0',
+  textMuted:   '#9ca3af',
+  textDim:     '#4b5563',
+  border:      '#2a2b3d',
+  success:     '#4ade80',
+};
+
+// Ride app options
+const APPS = [
+  { key: 'InDriver', label: 'InDriver', icon: 'hail',          color: '#4ade80' },
+  { key: 'Yango',    label: 'Yango',    icon: 'routes',         color: '#fbbf24' },
+  { key: 'Uber',     label: 'Uber',     icon: 'car',            color: '#c0c1ff' },
+  { key: 'Other',    label: 'Other',    icon: 'dots-horizontal', color: '#9ca3af' },
+];
+
+const VEHICLE_IMAGES = {
+  bike: { uri: 'https://img.icons8.com/fluency/96/motorcycle.png' },
+  car: { uri: 'https://img.icons8.com/fluency/96/car.png' },
+};
+
+// Progress dots — matches screenshot style (wide active dot)
+function ProgressDots({ total, current }) {
+  return (
+    <View style={s.dotsRow}>
+      {Array.from({ length: total }).map((_, i) => (
+        <View
+          key={i}
+          style={[
+            s.dot,
+            i === current ? s.dotActive : i < current ? s.dotDone : s.dotInactive,
+          ]}
+        />
+      ))}
+    </View>
+  );
+}
+
+export default function OnboardingScreen({ onDone }) {
+  const { setProfile, pickImage, profileImage } = useProfile();
+  const [step, setStep]       = useState(0);
+  const [name, setName]       = useState('');
+  const [vehicle, setVehicle] = useState('');
+  const [rideApp, setRideApp] = useState('');
+  const [vehicleImageLoaded, setVehicleImageLoaded] = useState({ bike: false, car: false });
+
+  const fadeAnim  = useRef(new Animated.Value(1)).current;
+  const scaleAnim = useRef(new Animated.Value(0.8)).current;
+  const checkAnim = useRef(new Animated.Value(0)).current;
+  const vehicleX  = useRef(new Animated.Value(-80)).current;
+  const vehicleFade   = useRef(new Animated.Value(0)).current;
+  const roadOpacity   = useRef(new Animated.Value(0)).current;
+  const screenFade    = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    if (step === 4) {
+      Animated.parallel([
+        Animated.spring(scaleAnim, { toValue: 1, friction: 6, useNativeDriver: true }),
+        Animated.timing(checkAnim, { toValue: 1, duration: 600, useNativeDriver: true }),
+      ]).start();
+    }
+  }, [step]);
+
+  const fadeTransition = (nextStep) => {
+    Animated.timing(fadeAnim, { toValue: 0, duration: 180, useNativeDriver: true }).start(() => {
+      setStep(nextStep);
+      Animated.timing(fadeAnim, { toValue: 1, duration: 250, useNativeDriver: true }).start();
+    });
+  };
+
+  const goBack = () => {
+    if (step > 0 && step < 4) fadeTransition(step - 1);
+  };
+
+  const finish = async () => {
+    await AsyncStorage.setItem('rt_profile', JSON.stringify({
+      name,
+      vehicle,
+      rideApp,
+    }));
+    setProfile({ name, vehicle, rideApp });
+    fadeTransition(4);
+  };
+
+  const handleDashboard = () => {
+    fadeTransition(5);
+    setTimeout(() => {
+      vehicleX.setValue(W + 80);
+      vehicleFade.setValue(0);
+      roadOpacity.setValue(0);
+      screenFade.setValue(1);
+      Animated.sequence([
+        Animated.parallel([
+          Animated.timing(vehicleFade,  { toValue: 1, duration: 400, useNativeDriver: true }),
+          Animated.timing(roadOpacity,  { toValue: 1, duration: 400, useNativeDriver: true }),
+        ]),
+        Animated.timing(vehicleX, {
+          toValue: -80, duration: 1200,
+          easing: Easing.inOut(Easing.quad), useNativeDriver: true,
+        }),
+        Animated.timing(screenFade, { toValue: 0, duration: 500, useNativeDriver: true }),
+      ]).start(() => onDone());
+    }, 400);
+  };
+
+  const vehicleIcon = vehicle === 'bike' ? 'motorbike' : 'car';
+  const vehicleEmoji = vehicle === 'bike' ? '🏍️' : '🚗';
+
+  return (
+    <SafeAreaView style={s.bg}>
+
+      {/* Back arrow — matches screenshot */}
+      {step > 0 && step < 4 && (
+        <TouchableOpacity style={s.backBtn} onPress={goBack} hitSlop={12}>
+          <Feather name="arrow-left" size={22} color={C.primary} />
+        </TouchableOpacity>
+      )}
+
+      <Animated.View style={[{ flex: 1 }, { opacity: fadeAnim }]} removeClippedSubviews={false}>
+
+        {/* ─── STEP 0 — Welcome ─── */}
+        {step === 0 && (
+          <View style={s.page}>
+            <View style={s.welcomeTop}>
+              {/* Logo */}
+              <View style={s.logoWrap}>
+                <Image
+                  source={require('../assets/icon.png')}
+                  style={s.logoImg}
+                  resizeMode="cover"
+                />
+              </View>
+              <Text style={s.welcomeTitle}>
+                Welcome to{'\n'}
+                <Text style={{ color: C.primary }}>RideXpense</Text>
+              </Text>
+              <Text style={s.welcomeSub}>Track every Rupee, grow every month.</Text>
+            </View>
+
+            {/* Bottom action */}
+            <View style={s.bottomArea}>
+              <TouchableOpacity style={s.primaryBtn} onPress={() => fadeTransition(1)}>
+                <Text style={s.primaryBtnTxt}>Get Started</Text>
+                <Feather name="arrow-right" size={18} color="#0d0096" />
+              </TouchableOpacity>
+              <ProgressDots total={4} current={0} />
+            </View>
+          </View>
+        )}
+
+        {/* ─── STEP 1 — Name ─── */}
+        {step === 1 && (
+          <View style={s.page}>
+            {/* Progress top right */}
+            <View style={s.progressTopRight}>
+              <ProgressDots total={4} current={1} />
+            </View>
+
+            <View style={s.stepContent}>
+              <Text style={s.stepTitle}>What's your name?</Text>
+
+              <View style={{ alignItems: 'center', marginBottom: 32 }}>
+                <TouchableOpacity
+                  style={s.avatarPickBtn}
+                  onPress={async () => await pickImage()}
+                  activeOpacity={0.8}
+                >
+                  {profileImage ? (
+                    <Image source={{ uri: profileImage }} style={s.avatarImg} />
+                  ) : (
+                    <View style={s.avatarPlaceholder}>
+                      <Feather name="camera" size={32} color={C.textMuted} />
+                    </View>
+                  )}
+                  <View style={s.avatarBadge}>
+                    <Feather name="plus" size={14} color="#0d0096" />
+                  </View>
+                </TouchableOpacity>
+              </View>
+
+              <Text style={s.fieldLabel}>FULL NAME</Text>
+              <View style={s.inputWrap}>
+                <TextInput
+                  style={s.input}
+                  value={name}
+                  onChangeText={setName}
+                  placeholder="Enter your name"
+                  placeholderTextColor={C.textDim}
+                  autoFocus
+                />
+                <View style={s.inputUnderline} />
+              </View>
+            </View>
+
+            <View style={s.bottomArea}>
+              <TouchableOpacity
+                style={[s.primaryBtn, !name.trim() && s.primaryBtnDisabled]}
+                onPress={() => name.trim() && fadeTransition(2)}
+              >
+                <Text style={[s.primaryBtnTxt, !name.trim() && { color: C.textMuted }]}>Next</Text>
+                <Feather name="arrow-right" size={18} color={name.trim() ? '#0d0096' : C.textMuted} />
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
+        {/* ─── STEP 2 — Vehicle ─── */}
+        {step === 2 && (
+          <View style={s.page}>
+            <View style={s.stepContent}>
+              <Text style={s.stepTitle}>What do you drive?</Text>
+              <Text style={s.stepSub}>Select your primary vehicle type to configure your cockpit.</Text>
+
+              <View style={s.vehicleGrid} renderToHardwareTextureAndroid>
+                {/* Bike card */}
+                <TouchableOpacity
+                  style={[s.vehicleCard, { backgroundColor: C.surface }, vehicle === 'bike' && s.vehicleCardActive]}
+                  onPress={() => setVehicle('bike')}
+                  activeOpacity={0.85}
+                >
+                  <View style={s.vehicleImageWrap}>
+                    <Image
+                      source={VEHICLE_IMAGES.bike}
+                      style={s.vehicleImage}
+                      resizeMode="contain"
+                      onLoad={() => setVehicleImageLoaded(prev => ({ ...prev, bike: true }))}
+                    />
+                    {!vehicleImageLoaded.bike && (
+                      <ActivityIndicator color={C.primary} size="small" />
+                    )}
+                  </View>
+                  <Text style={[s.vehicleLabel, vehicle === 'bike' && s.vehicleLabelActive]}>
+                    Bike
+                  </Text>
+                </TouchableOpacity>
+
+                {/* Car card */}
+                <TouchableOpacity
+                  style={[s.vehicleCard, { backgroundColor: C.surface }, vehicle === 'car' && s.vehicleCardActive]}
+                  onPress={() => setVehicle('car')}
+                  activeOpacity={0.85}
+                >
+                  <View style={s.vehicleImageWrap}>
+                    <Image
+                      source={VEHICLE_IMAGES.car}
+                      style={s.vehicleImage}
+                      resizeMode="contain"
+                      onLoad={() => setVehicleImageLoaded(prev => ({ ...prev, car: true }))}
+                    />
+                    {!vehicleImageLoaded.car && (
+                      <ActivityIndicator color={C.primary} size="small" />
+                    )}
+                  </View>
+                  <Text style={[s.vehicleLabel, vehicle === 'car' && s.vehicleLabelActive]}>
+                    Car
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            <View style={s.bottomArea}>
+              <TouchableOpacity
+                style={[s.primaryBtn, !vehicle && s.primaryBtnDisabled]}
+                onPress={() => vehicle && fadeTransition(3)}
+              >
+                <Text style={[s.primaryBtnTxt, !vehicle && { color: C.textMuted }]}>Next</Text>
+                <Feather name="arrow-right" size={18} color={vehicle ? '#0d0096' : C.textMuted} />
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
+        {/* ─── STEP 3 — Ride App ─── */}
+        {step === 3 && (
+          <View style={s.page}>
+            {/* Back + progress top */}
+            <View style={s.progressTopRight}>
+              <ProgressDots total={4} current={3} />
+            </View>
+
+            <View style={s.stepContent}>
+              <Text style={s.stepTitle}>Which apps do you use?</Text>
+              <Text style={s.stepSub}>Select all platforms you drive for to customize your ledger.</Text>
+
+              <View style={s.appGrid} renderToHardwareTextureAndroid>
+                {APPS.map(app => {
+                  const selected = rideApp === app.key;
+                  return (
+                    <TouchableOpacity
+                      key={app.key}
+                      style={[s.appCard, selected && s.appCardActive]}
+                      onPress={() => setRideApp(app.key)}
+                      activeOpacity={0.85}
+                    >
+                      {/* Check icon top right */}
+                      <View style={s.appCardCheck}>
+                        <Feather
+                          name={selected ? 'check-circle' : 'circle'}
+                          size={20}
+                          color={selected ? C.primary : C.border}
+                        />
+                      </View>
+                      {/* App icon */}
+                      <View style={[s.appIconWrap, { backgroundColor: selected ? '#1e1b4b' : '#21222e' }]}>
+                        <MaterialCommunityIcons name={app.icon} size={28} color={selected ? C.primary : C.textMuted} />
+                      </View>
+                      <Text style={[s.appLabel, selected && s.appLabelActive]}>{app.label}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+
+            <View style={[s.bottomArea, { backgroundColor: `${C.bg}cc` }]}>
+              <TouchableOpacity
+                style={[s.primaryBtn, !rideApp && s.primaryBtnDisabled]}
+                onPress={() => rideApp && finish()}
+              >
+                <Text style={[s.primaryBtnTxt, !rideApp && { color: C.textMuted }]}>Finish Setup</Text>
+                <Feather name="arrow-right" size={18} color={rideApp ? '#0d0096' : C.textMuted} />
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
+        {/* ─── STEP 4 — All set ─── */}
+        {step === 4 && (
+          <View style={s.page}>
+            <View style={[s.stepContent, { alignItems: 'center', justifyContent: 'center' }]}>
+              <Animated.View style={[s.successCircle, {
+                transform: [{ scale: scaleAnim }],
+                opacity: checkAnim,
+              }]}>
+                <Feather name="check" size={44} color={C.success} />
+              </Animated.View>
+
+              <Text style={[s.stepTitle, { textAlign: 'center' }]}>
+                You're all set,{'\n'}{name}! {vehicleEmoji}
+              </Text>
+
+              <View style={s.summaryCard}>
+                <View style={s.summaryRow}>
+                  <Text style={s.summaryLabel}>Vehicle</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <MaterialCommunityIcons name={vehicleIcon} size={18} color={C.primary} />
+                    <Text style={s.summaryVal}>{vehicle === 'bike' ? 'Bike' : 'Car'}</Text>
+                  </View>
+                </View>
+                <View style={[s.summaryRow, { borderBottomWidth: 0 }]}>
+                  <Text style={s.summaryLabel}>App</Text>
+                  <Text style={s.summaryVal}>{rideApp}</Text>
+                </View>
+              </View>
+
+              <Text style={s.stepSub}>Start logging your daily rides and watch your savings grow!</Text>
+            </View>
+
+            <View style={s.bottomArea}>
+              <TouchableOpacity style={s.primaryBtn} onPress={handleDashboard}>
+                <Text style={s.primaryBtnTxt}>Go to Dashboard</Text>
+                <Feather name="arrow-right" size={18} color="#0d0096" />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={async () => {
+                  await AsyncStorage.removeItem('rt_profile');
+                  Alert.alert('Reset', 'Profile cleared. Restart the app to see onboarding again.');
+                }}
+                style={{ marginTop: 12, padding: 8 }}
+              >
+                <Text style={{ color: '#4b5563', fontSize: 12, textAlign: 'center' }}>
+                  [DEV] Reset Onboarding
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
+        {/* ─── STEP 5 — Vehicle animation ─── */}
+        {step === 5 && (
+          <Animated.View style={[s.animScreen, { opacity: screenFade }]}>
+            <Animated.View style={[s.road, { opacity: roadOpacity }]} />
+            <Animated.Text style={[s.vehicleAnim, {
+              opacity: vehicleFade,
+              transform: [{ translateX: vehicleX }],
+            }]}>
+              {vehicleEmoji}
+            </Animated.Text>
+            <Animated.Text style={[s.driveText, { opacity: vehicleFade }]}>
+              Let's ride, {name}!
+            </Animated.Text>
+          </Animated.View>
+        )}
+
+      </Animated.View>
+    </SafeAreaView>
+  );
+}
+
+const s = StyleSheet.create({
+  bg: { flex: 1, backgroundColor: C.bg },
+
+  backBtn: {
+    position: 'absolute', top: 56, left: 20, zIndex: 10,
+    width: 40, height: 40, borderRadius: 20,
+    backgroundColor: C.surface,
+    alignItems: 'center', justifyContent: 'center',
+  },
+
+  // Progress dots
+  dotsRow: { flexDirection: 'row', gap: 6, alignItems: 'center' },
+  dot: { height: 6, borderRadius: 3 },
+  dotActive: { width: 24, backgroundColor: C.primary },
+  dotDone:   { width: 24, backgroundColor: C.primaryDim },
+  dotInactive: { width: 8, backgroundColor: C.border },
+
+  progressTopRight: {
+    position: 'absolute', top: 16, right: 20, zIndex: 10,
+  },
+
+  // Page layout
+  page: { flex: 1, justifyContent: 'space-between' },
+
+  // Welcome screen
+  welcomeTop: {
+    flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32,
+  },
+  logoWrap: {
+    width: 120, height: 120, borderRadius: 28,
+    overflow: 'hidden', marginBottom: 32,
+    shadowColor: '#000', shadowOpacity: 0.4,
+    shadowRadius: 20, shadowOffset: { width: 0, height: 10 },
+    elevation: 12,
+  },
+  logoImg: { width: 120, height: 120 },
+  welcomeTitle: {
+    fontSize: 36, fontWeight: '800', color: C.text,
+    textAlign: 'center', lineHeight: 44, marginBottom: 14,
+  },
+  welcomeSub: {
+    fontSize: 16, color: C.textMuted, textAlign: 'center', lineHeight: 24,
+  },
+
+  // Step content
+  stepContent: { flex: 1, paddingHorizontal: 24, paddingTop: 72 },
+  stepTitle: {
+    fontSize: 36, fontWeight: '800', color: C.text,
+    lineHeight: 44, marginBottom: 12,
+  },
+  stepSub: {
+    fontSize: 15, color: C.textMuted, lineHeight: 22, marginBottom: 32,
+  },
+
+  // Name input & Avatar
+  avatarPickBtn: {
+    width: 96, height: 96, borderRadius: 48,
+    backgroundColor: C.surface,
+    alignItems: 'center', justifyContent: 'center',
+    borderWidth: 2, borderColor: C.border,
+  },
+  avatarImg: { width: 92, height: 92, borderRadius: 46 },
+  avatarPlaceholder: {
+    width: '100%', height: '100%', borderRadius: 46,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  avatarBadge: {
+    position: 'absolute', bottom: 0, right: 0,
+    width: 28, height: 28, borderRadius: 14,
+    backgroundColor: C.primary,
+    alignItems: 'center', justifyContent: 'center',
+    borderWidth: 3, borderColor: C.bg,
+  },
+  fieldLabel: {
+    fontSize: 11, fontWeight: '700', color: C.textMuted,
+    letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 10,
+  },
+  inputWrap: { marginBottom: 24 },
+  input: {
+    fontSize: 22, color: C.text, paddingVertical: 12,
+    paddingHorizontal: 4, backgroundColor: C.surface,
+    borderRadius: 12, paddingLeft: 16,
+  },
+  inputUnderline: {
+    height: 2, backgroundColor: C.primary,
+    borderRadius: 1, marginTop: 2,
+  },
+
+  // Vehicle grid — 2 square cards
+  vehicleGrid: { flexDirection: 'row', gap: 16, marginTop: 8 },
+  vehicleCard: {
+    flex: 1, aspectRatio: 1, borderRadius: 20,
+    backgroundColor: C.surface,
+    alignItems: 'center', justifyContent: 'center',
+    gap: 16,
+    minHeight: 200,
+  },
+  vehicleCardActive: { backgroundColor: C.surfaceHigh },
+  vehicleImageWrap: {
+    width: 64,
+    height: 64,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  vehicleImage: { width: 56, height: 56 },
+  vehicleLabel: { fontSize: 18, fontWeight: '500', color: C.textMuted },
+  vehicleLabelActive: { color: C.primary, fontWeight: '700' },
+
+  // App grid — 2x2
+  appGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 14 },
+  appCard: {
+    width: (W - 48 - 14) / 2,
+    minHeight: 140,
+    backgroundColor: C.surface,
+    borderRadius: 18, padding: 16,
+    justifyContent: 'space-between',
+  },
+  appCardActive: { backgroundColor: C.surfaceHigh },
+  appCardCheck: { alignSelf: 'flex-end' },
+  appIconWrap: {
+    width: 52, height: 52, borderRadius: 26,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  appLabel: { fontSize: 18, fontWeight: '700', color: C.textMuted, marginTop: 8 },
+  appLabelActive: { color: C.primary },
+
+  // Bottom action area
+  bottomArea: {
+    paddingHorizontal: 24, paddingBottom: 32, paddingTop: 12,
+    gap: 20, alignItems: 'center',
+  },
+  primaryBtn: {
+    width: '100%', backgroundColor: C.primary,
+    paddingVertical: 18, borderRadius: 16,
+    flexDirection: 'row', alignItems: 'center',
+    justifyContent: 'center', gap: 10,
+  },
+  primaryBtnDisabled: { backgroundColor: C.surface },
+  primaryBtnTxt: { fontSize: 17, fontWeight: '700', color: '#0d0096' },
+
+  // All set screen
+  successCircle: {
+    width: 100, height: 100, borderRadius: 50,
+    backgroundColor: '#052e16', borderWidth: 3,
+    borderColor: C.success, alignItems: 'center',
+    justifyContent: 'center', marginBottom: 24,
+  },
+  summaryCard: {
+    width: '100%', backgroundColor: C.surface,
+    borderRadius: 16, padding: 16, marginBottom: 20,
+    borderWidth: 1, borderColor: C.border,
+  },
+  summaryRow: {
+    flexDirection: 'row', justifyContent: 'space-between',
+    alignItems: 'center', paddingVertical: 12,
+    borderBottomWidth: 1, borderBottomColor: C.border,
+  },
+  summaryLabel: { color: C.textMuted, fontSize: 14 },
+  summaryVal: { color: C.text, fontSize: 14, fontWeight: '600' },
+
+  // Animation
+  animScreen: {
+    flex: 1, backgroundColor: C.bg,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  road: {
+    position: 'absolute', bottom: H * 0.38,
+    width: '100%', height: 3, backgroundColor: '#252840',
+  },
+  vehicleAnim: { fontSize: 64, position: 'absolute' },
+  driveText: {
+    position: 'absolute', bottom: H * 0.42,
+    color: C.textMuted, fontSize: 16, letterSpacing: 1,
+  },
+});
