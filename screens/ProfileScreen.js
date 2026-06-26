@@ -287,7 +287,7 @@ export default function ProfileScreen({ navigation }) {
         </View>
 
         {/* Developer Test Notifications */}
-        {__DEV__ && devFocusEnabled && (
+        {devFocusEnabled && (
           <>
             <Text style={s.sectionLabel}>DEVELOPER TOOLS</Text>
             <View style={s.sectionCard}>
