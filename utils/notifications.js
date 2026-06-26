@@ -10,9 +10,58 @@ export const NOTIFICATION_STORAGE_KEYS = {
   runtime: 'rt_notification_runtime',
 };
 
+import * as Notifications from 'expo-notifications';
+
 export const NOTIFICATION_TIMING = {
   insightDelayMs: 35 * 1000,
 };
+
+export const INCOME_MESSAGES = [
+  { title: 'Log Income', message: 'Good days deserve good records. Add today\'s earnings before they slip away.' },
+  { title: 'Log Income', message: 'Another trip completed? Log your income while it\'s still fresh.' },
+  { title: 'Log Income', message: 'Your future reports depend on today\'s entries.' },
+  { title: 'Log Income', message: 'A few seconds now saves guessing later. Record today\'s earnings.' },
+  { title: 'Log Income', message: 'Keep your income streak alive for accurate insights.' },
+  { title: 'Log Income', message: 'The day isn\'t fully closed until today\'s earnings are recorded.' },
+  { title: 'Log Income', message: 'Successful drivers track successful days.' },
+  { title: 'Log Income', message: 'Your dashboard works best with complete data.' },
+  { title: 'Log Income', message: 'Did today beat yesterday? Log your earnings to find out.' },
+  { title: 'Log Income', message: 'One quick entry now means better insights later.' },
+];
+
+export const EXPENSE_MESSAGES = [
+  { title: 'Log Expense', message: 'Fuel expense today? Keep your records accurate.' },
+  { title: 'Log Expense', message: 'Small expenses become big surprises when forgotten.' },
+  { title: 'Log Expense', message: 'Record today\'s costs while they\'re easy to remember.' },
+  { title: 'Log Expense', message: 'Every rupee tracked improves your monthly insights.' },
+  { title: 'Log Expense', message: 'Expenses logged today mean cleaner reports tomorrow.' },
+  { title: 'Log Expense', message: 'Don\'t let today\'s costs disappear into memory.' },
+  { title: 'Log Expense', message: 'A complete expense log creates smarter decisions.' },
+  { title: 'Log Expense', message: 'Did fuel prices hit harder today? Record it.' },
+  { title: 'Log Expense', message: 'Keep your profit calculations honest with accurate expenses.' },
+  { title: 'Log Expense', message: 'Better tracking means better planning.' },
+];
+
+export const MONTHLY_INSIGHT_MESSAGES = [
+  { title: 'Monthly Report', message: 'Only 3 days remain in this month. Complete your records for accurate insights.' },
+  { title: 'Monthly Report', message: 'Your monthly performance report is almost ready.' },
+  { title: 'Monthly Report', message: 'Complete your final entries before this month\'s report closes.' },
+  { title: 'Monthly Report', message: 'This month\'s business story is almost complete.' },
+  { title: 'Monthly Report', message: 'Review your earnings trends before the month ends.' },
+  { title: 'Monthly Report', message: 'Your monthly insights become more powerful with complete data.' },
+];
+
+export function getRandomMessage(messagesArray, lastIndex) {
+  if (!messagesArray || messagesArray.length === 0) return null;
+  if (messagesArray.length === 1) return { index: 0, msg: messagesArray[0] };
+  
+  let nextIndex;
+  do {
+    nextIndex = Math.floor(Math.random() * messagesArray.length);
+  } while (nextIndex === lastIndex);
+  
+  return { index: nextIndex, msg: messagesArray[nextIndex] };
+}
 
 const MAX_INSIGHTS_PER_MONTH = 3;
 const MAX_INCOME_REMINDERS_PER_MONTH = 3;
@@ -96,6 +145,150 @@ function getPercentChange(current, previous) {
 function exceedsInsightThreshold(current, previous) {
   const percent = getPercentChange(current, previous);
   return percent !== null && Math.abs(percent) > INSIGHT_CHANGE_THRESHOLD;
+}
+
+import { Platform } from 'react-native';
+
+export async function triggerPushNotification(title, message, data = {}, sound = null) {
+  try {
+    const soundFile = sound || 'default';
+    console.log(`[DEBUG SOUND] Triggering immediate push notification: Title="${title}", Body="${message}", Sound="${soundFile}"`);
+    
+    if (Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync('reminders', {
+        name: 'Daily Reminders',
+        importance: Notifications.AndroidImportance.HIGH,
+        sound: soundFile === 'default' ? 'default' : soundFile,
+      });
+    }
+
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title,
+        body: message,
+        data,
+        sound: soundFile,
+        ...((Platform.OS === 'android') ? { channelId: 'reminders' } : {}),
+      },
+      trigger: null,
+    });
+    return true;
+  } catch (error) {
+    console.error('Failed to trigger push notification:', error);
+    return false;
+  }
+}
+
+export async function syncPushNotificationSchedules(entries, settings, runtime) {
+  try {
+    await Notifications.cancelAllScheduledNotificationsAsync();
+    
+    if (!settings?.notificationsEnabled) return runtime;
+
+    const now = new Date();
+    const nextRuntime = { ...(runtime || { lastIncomeMsgIdx: -1, lastExpenseMsgIdx: -1, lastInsightMsgIdx: -1 }) };
+
+    if (Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync('reminders', {
+        name: 'Daily Reminders',
+        importance: Notifications.AndroidImportance.HIGH,
+        sound: 'default', // fall back to default sound on Expo Go
+      });
+    }
+
+    for (let i = 0; i < 7; i++) {
+      const targetDate = new Date(now);
+      targetDate.setDate(targetDate.getDate() + i);
+      const dayKey = getDayKey(targetDate);
+      
+      const dayEntries = entries.filter((entry) => entry?.date === dayKey);
+      const hasIncome = dayEntries.some((entry) => entry?.type === 'income');
+      const hasExpense = dayEntries.some((entry) => entry?.type === 'expense');
+
+      if (!hasIncome) {
+        const incomeTime = new Date(targetDate);
+        incomeTime.setHours(20, 0, 0, 0);
+        if (incomeTime > now) {
+          const { msg, index } = getRandomMessage(INCOME_MESSAGES, nextRuntime.lastIncomeMsgIdx);
+          nextRuntime.lastIncomeMsgIdx = index;
+          const soundFile = 'income_chime.wav';
+          
+          console.log(`[DEBUG SOUND] Scheduling Daily Income Reminder for ${incomeTime.toLocaleString()} using sound "${soundFile}"`);
+          
+          await Notifications.scheduleNotificationAsync({
+            content: {
+              title: msg.title,
+              body: msg.message,
+              sound: soundFile,
+              data: { actionTarget: 'Add', actionParams: { presetType: 'income', source: 'push-reminder' } },
+              ...((Platform.OS === 'android') ? { channelId: 'reminders' } : {}),
+            },
+            trigger: {
+              type: Notifications.SchedulableTriggerInputTypes.DATE,
+              date: incomeTime,
+            },
+          });
+        }
+      }
+
+      if (!hasExpense) {
+        const expenseTime = new Date(targetDate);
+        expenseTime.setHours(20, 15, 0, 0);
+        if (expenseTime > now) {
+          const { msg, index } = getRandomMessage(EXPENSE_MESSAGES, nextRuntime.lastExpenseMsgIdx);
+          nextRuntime.lastExpenseMsgIdx = index;
+          const soundFile = 'expense_tap.wav';
+
+          console.log(`[DEBUG SOUND] Scheduling Daily Expense Reminder for ${expenseTime.toLocaleString()} using sound "${soundFile}"`);
+
+          await Notifications.scheduleNotificationAsync({
+            content: {
+              title: msg.title,
+              body: msg.message,
+              sound: soundFile,
+              data: { actionTarget: 'Add', actionParams: { presetType: 'expense', source: 'push-reminder' } },
+              ...((Platform.OS === 'android') ? { channelId: 'reminders' } : {}),
+            },
+            trigger: {
+              type: Notifications.SchedulableTriggerInputTypes.DATE,
+              date: expenseTime,
+            },
+          });
+        }
+      }
+    }
+
+    const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    const insightTime = new Date(endOfMonth);
+    insightTime.setDate(insightTime.getDate() - 3);
+    insightTime.setHours(10, 0, 0, 0); 
+    if (insightTime > now) {
+      const { msg, index } = getRandomMessage(MONTHLY_INSIGHT_MESSAGES, nextRuntime.lastInsightMsgIdx);
+      nextRuntime.lastInsightMsgIdx = index;
+      const soundFile = 'insight_bell.wav';
+
+      console.log(`[DEBUG SOUND] Scheduling Monthly Insight Reminder for ${insightTime.toLocaleString()} using sound "${soundFile}"`);
+
+      await Notifications.scheduleNotificationAsync({
+        content: {
+          title: msg.title,
+          body: msg.message,
+          sound: soundFile,
+          data: { actionTarget: 'Reports', actionParams: { source: 'monthly-reminder' } },
+          ...((Platform.OS === 'android') ? { channelId: 'reminders' } : {}),
+        },
+        trigger: {
+          type: Notifications.SchedulableTriggerInputTypes.DATE,
+          date: insightTime,
+        },
+      });
+    }
+
+    return nextRuntime;
+  } catch (error) {
+    console.error('Failed to sync push schedules:', error);
+    return runtime;
+  }
 }
 
 function createNotificationRecord(notification, notificationsEnabled) {
@@ -374,73 +567,10 @@ function buildInsightNotifications(entries, now) {
   return candidates.sort((a, b) => b.priority - a.priority);
 }
 
-function buildReminderNotifications(entries, now, existingNotifications = []) {
-  const dayKey = getDayKey(now);
-  const monthKey = getMonthKey(now.getFullYear(), now.getMonth());
-  const todayEntries = entries.filter((entry) => entry?.date === dayKey);
-  const currentMonthEntries = getMonthEntries(entries, now.getMonth(), now.getFullYear());
-  const hasExpenseToday = todayEntries.some((entry) => entry?.type === 'expense');
-  const hasIncomeToday = todayEntries.some((entry) => entry?.type === 'income');
-  const incomeReminderCount = existingNotifications.filter((item) => (
-    item?.type === NOTIFICATION_TYPE.reminder
-    && (item?.subtype === 'income-reminder' || item?.actionParams?.presetType === 'income')
-    && (item?.metadata?.monthKey === monthKey || item?.createdAt?.startsWith(monthKey))
-  )).length;
-  const lastDayOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-  const daysRemainingInMonth = lastDayOfMonth - now.getDate();
-  const candidates = [];
-
-  if (!hasExpenseToday && now.getHours() >= 12) {
-    candidates.push({
-      id: `reminder-expense-today-${dayKey}`,
-      type: NOTIFICATION_TYPE.reminder,
-      subtype: 'expense-reminder',
-      title: 'Fuel expense today?',
-      message: 'Keep your records updated before the day gets busy.',
-      createdAt: now.toISOString(),
-      actionTarget: 'Add',
-      actionParams: { presetType: 'expense', source: 'notification-reminder' },
-      ctaLabel: 'Add Expense',
-      metadata: { dayKey },
-    });
-  }
-
-  if (!hasIncomeToday && now.getHours() >= 17 && incomeReminderCount < MAX_INCOME_REMINDERS_PER_MONTH) {
-    candidates.push({
-      id: `reminder-income-${dayKey}`,
-      type: NOTIFICATION_TYPE.reminder,
-      subtype: 'income-reminder',
-      title: 'You earned today?',
-      message: 'Log it before you forget so your monthly report stays accurate.',
-      createdAt: now.toISOString(),
-      actionTarget: 'Add',
-      actionParams: { presetType: 'income', source: 'notification-reminder' },
-      ctaLabel: 'Add Income',
-      metadata: { dayKey, monthKey },
-    });
-  }
-
-  if (currentMonthEntries.length > 0 && daysRemainingInMonth >= 0 && daysRemainingInMonth <= 3) {
-    const monthName = getMonthName(now.getFullYear(), now.getMonth());
-    candidates.push({
-      id: `reminder-export-report-${monthKey}`,
-      type: NOTIFICATION_TYPE.reminder,
-      subtype: 'monthly-report-ready',
-      title: 'Your monthly report is almost ready',
-      message: `${monthName} ends in ${daysRemainingInMonth === 0 ? 'less than a day' : `${daysRemainingInMonth} day${daysRemainingInMonth === 1 ? '' : 's'}`}. Generate and share your RideExpense report now.`,
-      createdAt: now.toISOString(),
-      actionTarget: 'ExportCenter',
-      actionParams: {
-        month: now.getMonth(),
-        year: now.getFullYear(),
-        source: 'monthly-report-reminder',
-      },
-      ctaLabel: 'Generate Report',
-      metadata: { monthKey, daysRemainingInMonth },
-    });
-  }
-
-  return candidates;
+function buildReminderNotifications(entries, now, existingNotifications = [], runtime = null) {
+  // We completely rely on syncPushNotificationSchedules for Reminders now.
+  // Internal center will no longer generate synthetic active reminder rows.
+  return [];
 }
 
 export function createDefaultNotificationRuntime() {
@@ -448,6 +578,10 @@ export function createDefaultNotificationRuntime() {
     pendingInsightEvaluation: false,
     lastDataChangeAt: null,
     lastEvaluatedAt: null,
+    lastIncomeMsgIdx: -1,
+    lastExpenseMsgIdx: -1,
+    lastInsightMsgIdx: -1,
+    lastReminderTimestamp: null,
   };
 }
 
@@ -459,6 +593,10 @@ export function parseNotificationRuntime(value) {
       pendingInsightEvaluation: Boolean(parsed?.pendingInsightEvaluation),
       lastDataChangeAt: typeof parsed?.lastDataChangeAt === 'string' ? parsed.lastDataChangeAt : null,
       lastEvaluatedAt: typeof parsed?.lastEvaluatedAt === 'string' ? parsed.lastEvaluatedAt : null,
+      lastIncomeMsgIdx: typeof parsed?.lastIncomeMsgIdx === 'number' ? parsed.lastIncomeMsgIdx : -1,
+      lastExpenseMsgIdx: typeof parsed?.lastExpenseMsgIdx === 'number' ? parsed.lastExpenseMsgIdx : -1,
+      lastInsightMsgIdx: typeof parsed?.lastInsightMsgIdx === 'number' ? parsed.lastInsightMsgIdx : -1,
+      lastReminderTimestamp: typeof parsed?.lastReminderTimestamp === 'string' ? parsed.lastReminderTimestamp : null,
     };
   } catch {
     return createDefaultNotificationRuntime();
@@ -537,6 +675,7 @@ export function buildSystemNotification({
 export function generateNotifications({
   entries,
   existingNotifications,
+  runtime,
   now = new Date(),
   notificationsEnabled = true,
   includeInsights = true,
@@ -568,7 +707,7 @@ export function generateNotifications({
   }
 
   if (includeReminders) {
-    buildReminderNotifications(safeEntries, now, existing).forEach((notification) => {
+    buildReminderNotifications(safeEntries, now, existing, runtime).forEach((notification) => {
       pushIfNew(notification);
     });
   }

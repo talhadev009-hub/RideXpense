@@ -12,6 +12,7 @@ import {
   NOTIFICATION_TIMING,
   parseNotificationRuntime,
   shouldEvaluateInsights,
+  syncPushNotificationSchedules,
 } from '../utils/notifications';
 
 export const NotificationContext = createContext({
@@ -121,17 +122,20 @@ export function NotificationProvider({ children }) {
     const nextNotifications = generateNotifications({
       entries,
       existingNotifications: notificationsRef.current,
+      runtime: runtimeRef.current,
       now,
       notificationsEnabled: enabledRef.current,
       includeInsights,
       includeReminders: true,
     });
 
-    commitNotifications(nextNotifications);
+    let nextRuntime = includeInsights ? finalizeNotificationRuntime(runtimeRef.current, now, true) : { ...runtimeRef.current };
+    
+    // Sync external push schedules for upcoming days
+    nextRuntime = await syncPushNotificationSchedules(entries, { notificationsEnabled: enabledRef.current }, nextRuntime);
 
-    if (includeInsights) {
-      commitRuntime(finalizeNotificationRuntime(runtimeRef.current, now, true));
-    }
+    commitNotifications(nextNotifications);
+    commitRuntime(nextRuntime);
   }, [commitNotifications, commitRuntime]);
 
   const toggleNotifications = useCallback((nextValue) => {
@@ -308,13 +312,16 @@ export function NotificationProvider({ children }) {
         const generated = generateNotifications({
           entries: nextEntries,
           existingNotifications: nextNotifications,
+          runtime: nextRuntime,
           notificationsEnabled: nextSettings.notificationsEnabled,
           includeInsights,
           includeReminders: true,
         });
-        const finalizedRuntime = includeInsights
+        let finalizedRuntime = includeInsights
           ? finalizeNotificationRuntime(nextRuntime, new Date(), true)
-          : nextRuntime;
+          : { ...nextRuntime };
+          
+        finalizedRuntime = await syncPushNotificationSchedules(nextEntries, nextSettings, finalizedRuntime);
 
         enabledRef.current = nextSettings.notificationsEnabled;
         notificationsRef.current = generated;

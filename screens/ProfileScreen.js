@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Feather, Ionicons } from '@expo/vector-icons';
 import * as Notifications from 'expo-notifications';
+import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { useProfile } from '../context/ProfileContext';
 import { useNotifications } from '../context/NotificationContext';
 import { MonthContext } from '../context/MonthContext';
@@ -45,8 +46,13 @@ export default function ProfileScreen({ navigation }) {
       setPermissionStatus(status);
       if (__DEV__) {
         try {
-          const token = await Notifications.getExpoPushTokenAsync();
-          setPushToken(token.data);
+          const isExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
+          if (isExpoGo) {
+            setPushToken('Unavailable in Expo Go (SDK 53+)');
+          } else {
+            const token = await Notifications.getExpoPushTokenAsync();
+            setPushToken(token.data);
+          }
         } catch (e) {
           setPushToken('Error fetching token');
         }
@@ -257,6 +263,10 @@ export default function ProfileScreen({ navigation }) {
                 style={s.devBtn}
                 activeOpacity={0.8}
                 onPress={async () => {
+                  if (!notificationsEnabled) {
+                    Alert.alert('Notifications Disabled', 'Please enable notifications in preferences first.');
+                    return;
+                  }
                   const now = new Date();
                   const title = 'RideExpense Test Notification';
                   const message = 'Push notifications are working correctly on this device.';
@@ -288,6 +298,10 @@ export default function ProfileScreen({ navigation }) {
                 style={s.devBtn}
                 activeOpacity={0.8}
                 onPress={async () => {
+                  if (!notificationsEnabled) {
+                    Alert.alert('Notifications Disabled', 'Please enable notifications in preferences first.');
+                    return;
+                  }
                   const now = new Date();
                   await addSystemNotification({
                     id: `internal-test-${now.getTime()}`,
@@ -302,136 +316,115 @@ export default function ProfileScreen({ navigation }) {
                     ctaLabel: 'View Settings',
                     metadata: { type: 'test', timestamp: now.toISOString() },
                   });
+                  Alert.alert('Triggered', 'Internal notification sent.');
                 }}
               >
                 <Feather name="inbox" size={16} color={C.primary} />
                 <Text style={s.devBtnText}>Send Test Internal Notification</Text>
               </TouchableOpacity>
 
-              {/* Test Income Reminder */}
+              {/* Trigger Income Reminder */}
               <TouchableOpacity
                 style={s.devBtn}
                 activeOpacity={0.8}
                 onPress={async () => {
-                  const now = new Date();
-                  const title = 'RideExpense Reminder';
-                  const message = 'You earned today? Log it before you forget.';
-                  
-                  const pushed = await triggerPushNotification(title, message, {
-                    actionTarget: 'Add',
-                    actionParams: { presetType: 'income', source: 'dev-test' }
-                  });
-                  
-                  if (!pushed) return;
-
-                  await addSystemNotification({
-                    id: `test-income-reminder-${now.getTime()}`,
-                    type: 'reminder',
-                    subtype: 'income-reminder',
-                    title,
-                    message,
-                    createdAt: now.toISOString(),
-                    read: false,
-                    status: 'active',
-                    actionTarget: 'Add',
-                    actionParams: { presetType: 'income', source: 'dev-test' },
-                    ctaLabel: 'Add Income',
-                    metadata: { type: 'test', timestamp: now.toISOString() },
-                  });
+                  if (!notificationsEnabled) {
+                    Alert.alert('Notifications Disabled', 'Please enable notifications in preferences first.');
+                    return;
+                  }
+                  const pushed = await triggerPushNotification(
+                    'Log Income',
+                    'Good days deserve good records. Add today\'s earnings before they slip away.',
+                    { actionTarget: 'Add', actionParams: { presetType: 'income', source: 'push-reminder' } },
+                    'income_chime.wav'
+                  );
+                  if (pushed) Alert.alert('Triggered', 'Income reminder push sent.');
                 }}
               >
-                <Feather name="dollar-sign" size={16} color={C.tertiary} />
-                <Text style={s.devBtnText}>Test Income Reminder</Text>
+                <Feather name="plus-circle" size={16} color={C.income} />
+                <Text style={s.devBtnText}>Trigger Income Reminder</Text>
               </TouchableOpacity>
 
-              {/* Test Expense Reminder */}
+              {/* Trigger Expense Reminder */}
               <TouchableOpacity
                 style={s.devBtn}
                 activeOpacity={0.8}
                 onPress={async () => {
-                  const now = new Date();
-                  const title = 'RideExpense Reminder';
-                  const message = 'Fuel expense today? Keep your records accurate.';
-                  
-                  const pushed = await triggerPushNotification(title, message, {
-                    actionTarget: 'Add',
-                    actionParams: { presetType: 'expense', source: 'dev-test' }
-                  });
-                  
-                  if (!pushed) return;
-
-                  await addSystemNotification({
-                    id: `test-expense-reminder-${now.getTime()}`,
-                    type: 'reminder',
-                    subtype: 'expense-reminder',
-                    title,
-                    message,
-                    createdAt: now.toISOString(),
-                    read: false,
-                    status: 'active',
-                    actionTarget: 'Add',
-                    actionParams: { presetType: 'expense', source: 'dev-test' },
-                    ctaLabel: 'Add Expense',
-                    metadata: { type: 'test', timestamp: now.toISOString() },
-                  });
+                  if (!notificationsEnabled) {
+                    Alert.alert('Notifications Disabled', 'Please enable notifications in preferences first.');
+                    return;
+                  }
+                  const pushed = await triggerPushNotification(
+                    'Log Expense',
+                    'Fuel expense today? Keep your records accurate.',
+                    { actionTarget: 'Add', actionParams: { presetType: 'expense', source: 'push-reminder' } },
+                    'expense_tap.wav'
+                  );
+                  if (pushed) Alert.alert('Triggered', 'Expense reminder push sent.');
                 }}
               >
-                <Feather name="credit-card" size={16} color="#f87171" />
-                <Text style={s.devBtnText}>Test Expense Reminder</Text>
+                <Feather name="minus-circle" size={16} color={C.expense} />
+                <Text style={s.devBtnText}>Trigger Expense Reminder</Text>
               </TouchableOpacity>
 
-              {/* Test Insight Notification */}
+              {/* Trigger Monthly Insight */}
               <TouchableOpacity
                 style={s.devBtn}
                 activeOpacity={0.8}
                 onPress={async () => {
-                  const now = new Date();
-                  const curMonth = now.getMonth();
-                  const curYear = now.getFullYear();
-                  const mk = `${curYear}-${String(curMonth + 1).padStart(2, '0')}`;
-                  const prevMonth = curMonth === 0 ? 11 : curMonth - 1;
-                  const prevYear = curMonth === 0 ? curYear - 1 : curYear;
-                  const pmk = `${prevYear}-${String(prevMonth + 1).padStart(2, '0')}`;
-                  
-                  const title = 'RideExpense Insight';
-                  const message = 'You saved Rs 4,500 more than last month.';
-                  const actionParams = {
-                    analyticsContext: {
-                      filter: '3M',
-                      targetMonthKey: mk,
-                      comparisonMonthKey: pmk,
-                      targetInsight: 'savings-improved',
-                      targetChart: 'cash-flow',
-                      scrollTo: 'cash-flow',
-                      tooltip: '+ Rs 4,500 saved',
-                    },
-                  };
-                  
-                  const pushed = await triggerPushNotification(title, message, {
-                    actionTarget: 'InsightDetail',
-                    actionParams
-                  });
-                  
-                  if (!pushed) return;
-
-                  await addSystemNotification({
-                    id: `test-insight-${now.getTime()}`,
-                    type: 'insight',
-                    subtype: 'savings-improved',
-                    title,
-                    message,
-                    createdAt: now.toISOString(),
-                    read: false,
-                    status: 'active',
-                    actionTarget: 'InsightDetail',
-                    actionParams,
-                    ctaLabel: 'View Breakdown',
-                    metadata: { type: 'test', timestamp: now.toISOString(), monthKey: mk },
-                  });
+                  if (!notificationsEnabled) {
+                    Alert.alert('Notifications Disabled', 'Please enable notifications in preferences first.');
+                    return;
+                  }
+                  const pushed = await triggerPushNotification(
+                    'Monthly Report',
+                    'Your monthly performance report is almost ready.',
+                    { actionTarget: 'Reports', actionParams: { source: 'monthly-reminder' } },
+                    'insight_bell.wav'
+                  );
+                  if (pushed) Alert.alert('Triggered', 'Monthly insight reminder push sent.');
                 }}
               >
-                <Feather name="bar-chart-2" size={16} color={C.primary} />
-                <Text style={s.devBtnText}>Generate Sample Insight Notification</Text>
+                <Feather name="pie-chart" size={16} color={C.primaryDeep} />
+                <Text style={s.devBtnText}>Trigger Monthly Insight</Text>
+              </TouchableOpacity>
+
+              {/* Trigger Export Success */}
+              <TouchableOpacity
+                style={s.devBtn}
+                activeOpacity={0.8}
+                onPress={async () => {
+                  if (!notificationsEnabled) {
+                    Alert.alert('Notifications Disabled', 'Please enable notifications in preferences first.');
+                    return;
+                  }
+                  const now = new Date();
+                  const pushed = await triggerPushNotification(
+                    'Report Generated Successfully',
+                    'Your simulated report was successfully generated and shared.',
+                    { actionTarget: 'ExportCenter' },
+                    'export_success.wav'
+                  );
+                  
+                  await addSystemNotification({
+                    id: `test-export-success-${now.getTime()}`,
+                    type: 'system',
+                    subtype: 'export-success',
+                    title: 'Report Generated Successfully',
+                    message: 'Your simulated report was successfully generated and shared.',
+                    createdAt: now.toISOString(),
+                    read: false,
+                    status: 'history',
+                    actionTarget: 'ExportCenter',
+                    ctaLabel: 'Open Export Center',
+                    metadata: { type: 'test', typeOverride: 'export' },
+                  });
+                  
+                  if (pushed) Alert.alert('Triggered', 'Export success push and internal notification sent.');
+                }}
+              >
+                <Feather name="check-circle" size={16} color={C.income} />
+                <Text style={s.devBtnText}>Trigger Export Success</Text>
               </TouchableOpacity>
 
               {/* Clear Notification History */}

@@ -8,12 +8,14 @@ import {
   Animated,
   Alert,
   Image,
+  Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as Sharing from 'expo-sharing';
+import { captureRef } from 'react-native-view-shot';
 import { Feather } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import Svg, {
@@ -30,8 +32,10 @@ import Svg, {
 import MonthYearPickerModal from '../components/MonthYearPickerModal';
 import { MonthContext } from '../context/MonthContext';
 import { useProfile } from '../context/ProfileContext';
+import { useNotifications } from '../context/NotificationContext';
 import { calculateTotals, getMonthlyEntries } from '../utils/analytics';
 import { getCategoryColor } from '../utils/colors';
+import { triggerPushNotification } from '../utils/notifications';
 
 const C = {
   bg: '#0f1117',
@@ -46,6 +50,7 @@ const C = {
   textPrimary: '#e2e2eb',
   textMuted: '#c7c4d7',
   textDim: '#908fa0',
+  error: '#f87171',
 };
 
 const EXPORT_WIDTH = 1080;
@@ -58,6 +63,10 @@ function formatMonth(month, year) {
 }
 
 function formatMonthName(month, year) {
+  return new Date(year, month, 1).toLocaleString('en', { month: 'long' });
+}
+
+function getMonthName(year, month) {
   return new Date(year, month, 1).toLocaleString('en', { month: 'long' });
 }
 
@@ -119,7 +128,7 @@ function hashString(value) {
 
 function getFileName(month, year, cacheKey = '') {
   const suffix = cacheKey ? `-${hashString(cacheKey)}` : '';
-  return `RideExpense-${formatMonthName(month, year)}-${year}-Report${suffix}.jpg`;
+  return `RideExpense-${formatMonthName(month, year)}-${year}-Report${suffix}.png`;
 }
 
 function getReportMeta(profile, preferences) {
@@ -138,7 +147,7 @@ function formatEntryDay(dateString) {
 function getReportImageHeight(report) {
   const expenseRows = Math.max(1, report.expenseRows.length);
   const incomeRows = Math.max(1, report.incomeRows.length);
-  return 1580 + (expenseRows + incomeRows) * 98;
+  return 1690 + (expenseRows + incomeRows) * 120;
 }
 
 function buildReport(entries, month, year) {
@@ -280,210 +289,6 @@ function ProfileSummary({ profile, profileImage, reportPreferences }) {
   );
 }
 
-function ComparisonVisual({ income, expense }) {
-  const max = Math.max(1, income, expense);
-  const incomePct = Math.max(4, (income / max) * 100);
-  const expensePct = Math.max(4, (expense / max) * 100);
-
-  return (
-    <View style={s.visualCard}>
-      <View style={s.visualHeader}>
-        <Text style={s.visualTitle}>Income vs Expense</Text>
-        <Text style={s.visualSub}>Actual month data</Text>
-      </View>
-
-      <View style={s.barGroup}>
-        <View style={s.barTopRow}>
-          <Text style={s.barLabel}>Income</Text>
-          <Text style={[s.barAmount, { color: C.income }]}>Rs {fmt(income)}</Text>
-        </View>
-        <View style={s.barTrack}>
-          <View style={[s.barFill, { width: `${incomePct}%`, backgroundColor: C.income }]} />
-        </View>
-      </View>
-
-      <View style={s.barGroup}>
-        <View style={s.barTopRow}>
-          <Text style={s.barLabel}>Expenses</Text>
-          <Text style={[s.barAmount, { color: C.expense }]}>Rs {fmt(expense)}</Text>
-        </View>
-        <View style={s.barTrack}>
-          <View style={[s.barFill, { width: `${expensePct}%`, backgroundColor: C.expense }]} />
-        </View>
-      </View>
-    </View>
-  );
-}
-
-function ReportImageSvg({ svgRef, report, profile, profileImage, reportPreferences }) {
-  const name = profile?.name || 'Driver';
-  const meta = getReportMeta(profile, reportPreferences);
-  const showPhoto = reportPreferences?.showProfilePhoto !== false;
-  const initials = getInitials(name);
-  const reportHeight = getReportImageHeight(report);
-  const expenseSectionY = 730;
-  const rowH = 98;
-  const sectionHeaderH = 112;
-  const expenseSectionH = sectionHeaderH + Math.max(1, report.expenseRows.length) * rowH;
-  const incomeSectionY = expenseSectionY + expenseSectionH + 30;
-  const incomeSectionH = sectionHeaderH + Math.max(1, report.incomeRows.length) * rowH;
-  const statsY = incomeSectionY + incomeSectionH + 30;
-  const footerY = reportHeight - 132;
-
-  const renderBreakdownSection = (title, rows, total, y, color) => {
-    const totalLabel = `Total Rs ${fmt(total)}`;
-    return (
-      <G key={title}>
-        <Rect x={88} y={y} width={904} height={sectionHeaderH + Math.max(1, rows.length) * rowH} rx={34} fill="#172235" stroke="#1e293b" strokeWidth={2} />
-        <Rect x={128} y={y + 40} width={8} height={30} rx={4} fill={color} />
-        <SvgText x={152} y={y + 67} fill="#cbd5e1" fontSize={24} fontWeight="900" letterSpacing={0.8}>
-          {title}
-        </SvgText>
-        <SvgText x={912} y={y + 67} fill={color} fontSize={18} fontWeight="900" textAnchor="end">
-          {totalLabel}
-        </SvgText>
-        {rows.length ? rows.map((item, index) => {
-        const rowY = y + 136 + index * rowH;
-        const trackW = 720;
-        const barW = Math.max(10, Math.round((item.percent / 100) * trackW));
-        return (
-          <G key={`${title}-${item.name}`}>
-            <Rect x={118} y={rowY - 54} width={844} height={84} rx={18} fill="#0f172a" opacity={0.62} />
-            <Circle cx={148} cy={rowY - 24} r={10} fill={item.color || color} />
-            <SvgText x={172} y={rowY - 16} fill="#e2e8f0" fontSize={20} fontWeight="800">
-              {clipText(item.name, 24)}
-            </SvgText>
-            <SvgText x={172} y={rowY + 14} fill="#f8fafc" fontSize={19} fontWeight="900">
-              Rs {fmt(item.value)}
-            </SvgText>
-            <Rect x={786} y={rowY - 40} width={148} height={36} rx={18} fill="#ffffff10" />
-            <SvgText x={860} y={rowY - 16} fill={item.color || color} fontSize={18} fontWeight="900" textAnchor="middle">
-              {item.percent}%
-            </SvgText>
-            <Rect x={172} y={rowY + 28} width={trackW} height={12} rx={6} fill="#ffffff12" />
-            <Rect x={172} y={rowY + 28} width={barW} height={12} rx={6} fill={item.color || color} />
-          </G>
-        );
-        }) : (
-          <SvgText x={540} y={y + 148} fill="#64748b" fontSize={22} fontWeight="800" textAnchor="middle">
-            No records in this section
-          </SvgText>
-        )}
-      </G>
-    );
-  };
-
-  return (
-    <Svg
-      ref={svgRef}
-      width={EXPORT_WIDTH}
-      height={reportHeight}
-      viewBox={`0 0 ${EXPORT_WIDTH} ${reportHeight}`}
-      style={[s.hiddenReport, { height: reportHeight }]}
-    >
-      <Defs>
-        <LinearGradient id="reportBg" x1="0" y1="0" x2="1" y2="1">
-          <Stop offset="0" stopColor="#07111f" />
-          <Stop offset="1" stopColor="#0f1117" />
-        </LinearGradient>
-        <LinearGradient id="reportAccent" x1="0" y1="0" x2="1" y2="0">
-          <Stop offset="0" stopColor="#c0c1ff" stopOpacity="0.24" />
-          <Stop offset="1" stopColor="#818cf8" stopOpacity="0.08" />
-        </LinearGradient>
-      </Defs>
-
-      <Rect width={EXPORT_WIDTH} height={reportHeight} fill="url(#reportBg)" />
-      <Circle cx={930} cy={120} r={220} fill="#818cf8" opacity={0.08} />
-      <Circle cx={110} cy={reportHeight - 110} r={260} fill="#10b981" opacity={0.07} />
-
-      <Rect x={44} y={44} width={992} height={reportHeight - 88} rx={58} fill="#111827" stroke="#334155" strokeWidth={2} />
-      <Rect x={88} y={88} width={904} height={176} rx={38} fill="#172235" stroke="#334155" strokeWidth={2} />
-      <Rect x={88} y={88} width={904} height={176} rx={38} fill="url(#reportAccent)" />
-
-      {showPhoto && profileImage ? (
-        <SvgImage href={{ uri: profileImage }} x={124} y={124} width={88} height={88} preserveAspectRatio="xMidYMid slice" />
-      ) : (
-        <>
-          <Circle cx={168} cy={168} r={44} fill="#7c3aed" stroke="#c0c1ff" strokeOpacity={0.28} strokeWidth={2} />
-          <SvgText x={168} y={179} fill="#ffffff" fontSize={34} fontWeight="800" textAnchor="middle">
-            {initials}
-          </SvgText>
-        </>
-      )}
-
-      <SvgText x={244} y={154} fill="#e2e2eb" fontSize={36} fontWeight="800">
-        {clipText(name, 28)}
-      </SvgText>
-      {meta ? (
-        <SvgText x={244} y={196} fill="#c7c4d7" fontSize={22} fontWeight="700">
-          {clipText(meta, 40)}
-        </SvgText>
-      ) : null}
-      <SvgText x={920} y={144} fill="#908fa0" fontSize={19} fontWeight="800" textAnchor="end">
-        STATEMENT PERIOD
-      </SvgText>
-      <SvgText x={920} y={188} fill="#a5b4fc" fontSize={30} fontWeight="900" textAnchor="end">
-        {report.monthLabel}
-      </SvgText>
-
-      <Line x1={88} x2={992} y1={304} y2={304} stroke="#334155" strokeWidth={2} />
-
-      <SvgText x={104} y={364} fill="#f8fafc" fontSize={42} fontWeight="900">
-        RideExpense Monthly Ledger
-      </SvgText>
-      <SvgText x={104} y={406} fill="#64748b" fontSize={22} fontWeight="700">
-        Export Center Financial Statement
-      </SvgText>
-
-      {[
-        ['Income', `Rs ${fmt(report.totalIncome)}`, C.income, 88],
-        ['Expenses', `Rs ${fmt(report.totalExpenses)}`, C.expense, 390],
-        ['Net Savings', `Rs ${fmt(report.netSavings)}`, C.primary, 692],
-      ].map(([label, value, color, x]) => (
-        <G key={label}>
-          <Rect x={x} y={462} width={260} height={154} rx={28} fill="#172235" stroke="#334155" strokeWidth={2} />
-          <SvgText x={x + 28} y={514} fill="#94a3b8" fontSize={18} fontWeight="900">
-            {label}
-          </SvgText>
-          <SvgText x={x + 28} y={570} fill={color} fontSize={label === 'Net Savings' ? 28 : 32} fontWeight="900">
-            {clipText(value, 17)}
-          </SvgText>
-        </G>
-      ))}
-
-      {renderBreakdownSection('EXPENSE BREAKDOWN', report.expenseRows, report.totalExpenses, expenseSectionY, C.expense)}
-      {renderBreakdownSection('INCOME BREAKDOWN', report.incomeRows, report.totalIncome, incomeSectionY, C.income)}
-
-      <Rect x={88} y={statsY} width={904} height={326} rx={28} fill="#172235" stroke="#334155" strokeWidth={2} />
-      <SvgText x={128} y={statsY + 58} fill="#cbd5e1" fontSize={25} fontWeight="900" letterSpacing={1.4}>
-        QUICK STATISTICS
-      </SvgText>
-      {[
-        ['TOTAL ENTRIES', String(report.entryCount), 128, statsY + 128],
-        ['SAVINGS', report.savingsSummary, 496, statsY + 128],
-        ['TOP EXPENSE', report.highestExpenseCategory, 128, statsY + 216],
-        ['TOP INCOME', report.highestIncomeCategory, 496, statsY + 216],
-        ['BEST EARNING DAY', report.bestEarningDay, 128, statsY + 294],
-        ['HIGHEST EXPENSE DAY', report.highestExpenseDay, 496, statsY + 294],
-      ].map(([label, value, x, y]) => (
-        <G key={label}>
-          <SvgText x={x} y={y - 32} fill="#64748b" fontSize={16} fontWeight="900">
-            {label}
-          </SvgText>
-          <SvgText x={x} y={y} fill="#e2e2eb" fontSize={22} fontWeight="900">
-            {clipText(value, 26)}
-          </SvgText>
-        </G>
-      ))}
-
-      <Line x1={88} x2={992} y1={footerY} y2={footerY} stroke="#334155" strokeWidth={2} />
-      <SvgText x={EXPORT_WIDTH / 2} y={footerY + 58} fill="#94a3b8" fontSize={22} fontWeight="900" textAnchor="middle" letterSpacing={0}>
-        RideXpense
-      </SvgText>
-    </Svg>
-  );
-}
-
 function BreakdownBarCard({ title, rows, emptyTitle, emptyDescription, accent }) {
   const total = rows.reduce((sum, item) => sum + item.value, 0);
   const isIncome = title.toLowerCase().includes('income');
@@ -559,9 +364,185 @@ function BreakdownCharts({ incomeRows, expenseRows }) {
   );
 }
 
+function ReportImageSvg({ svgRef, report, profile, profileImage, reportPreferences }) {
+  const name = profile?.name || 'Driver';
+  const meta = getReportMeta(profile, reportPreferences);
+  const showPhoto = reportPreferences?.showProfilePhoto !== false;
+  const initials = getInitials(name);
+  const reportHeight = getReportImageHeight(report);
+  const expenseSectionY = 660;
+  const rowH = 120;
+  const sectionHeaderH = 150;
+  const expenseSectionH = sectionHeaderH + Math.max(1, report.expenseRows.length) * rowH + 20;
+  const incomeSectionY = expenseSectionY + expenseSectionH + 40;
+  const incomeSectionH = sectionHeaderH + Math.max(1, report.incomeRows.length) * rowH + 20;
+  const statsY = incomeSectionY + incomeSectionH + 40;
+  const footerY = statsY + 400 + 60;
+
+  const renderBreakdownSection = (title, rows, total, y, color) => {
+    const totalLabel = `Total Rs ${fmt(total)}`;
+    return (
+      <G key={title}>
+        <Rect x={88} y={y} width={904} height={sectionHeaderH + Math.max(1, rows.length) * rowH + 20} rx={34} fill="#172235" stroke="#1e293b" strokeWidth={2} />
+        <Rect x={128} y={y + 44} width={8} height={32} rx={4} fill={color} />
+        <SvgText x={152} y={y + 68} fill="#cbd5e1" fontSize={26} fontWeight="900" letterSpacing={1}>
+          {title}
+        </SvgText>
+        <SvgText x={912} y={y + 68} fill={color} fontSize={20} fontWeight="900" textAnchor="end">
+          {totalLabel}
+        </SvgText>
+        {rows.length ? rows.map((item, index) => {
+        const rowY = y + 150 + index * rowH;
+        const trackW = 756;
+        const barW = Math.max(10, Math.round((item.percent / 100) * trackW));
+        return (
+          <G key={`${title}-${item.name}`}>
+            <Rect x={118} y={rowY - 50} width={844} height={100} rx={22} fill="#111827" opacity={0.8} />
+            <Circle cx={148} cy={rowY - 14} r={12} fill={item.color || color} />
+            <SvgText x={180} y={rowY - 6} fill="#e2e8f0" fontSize={22} fontWeight="800">
+              {clipText(item.name, 24)}
+            </SvgText>
+            <SvgText x={780} y={rowY - 6} fill="#f8fafc" fontSize={22} fontWeight="900" textAnchor="end">
+              Rs {fmt(item.value)}
+            </SvgText>
+            <Rect x={816} y={rowY - 30} width={120} height={36} rx={18} fill="#ffffff12" />
+            <SvgText x={876} y={rowY - 6} fill={item.color || color} fontSize={18} fontWeight="900" textAnchor="middle">
+              {item.percent}%
+            </SvgText>
+            <Rect x={180} y={rowY + 22} width={trackW} height={12} rx={6} fill="#ffffff10" />
+            <Rect x={180} y={rowY + 22} width={barW} height={12} rx={6} fill={item.color || color} />
+          </G>
+        );
+        }) : (
+          <SvgText x={540} y={y + 170} fill="#64748b" fontSize={22} fontWeight="800" textAnchor="middle">
+            No records in this section
+          </SvgText>
+        )}
+      </G>
+    );
+  };
+
+  return (
+    <View
+      ref={svgRef}
+      style={[s.hiddenReport, { height: reportHeight }]}
+      collapsable={false}
+      pointerEvents="none"
+    >
+      <Svg
+        width={EXPORT_WIDTH}
+        height={reportHeight}
+        viewBox={`0 0 ${EXPORT_WIDTH} ${reportHeight}`}
+      >
+        <Defs>
+        <LinearGradient id="reportBg" x1="0" y1="0" x2="1" y2="1">
+          <Stop offset="0" stopColor="#07111f" />
+          <Stop offset="1" stopColor="#0f1117" />
+        </LinearGradient>
+        <LinearGradient id="reportAccent" x1="0" y1="0" x2="1" y2="0">
+          <Stop offset="0" stopColor="#c0c1ff" stopOpacity="0.24" />
+          <Stop offset="1" stopColor="#818cf8" stopOpacity="0.08" />
+        </LinearGradient>
+      </Defs>
+
+      <Rect width={EXPORT_WIDTH} height={reportHeight} fill="url(#reportBg)" />
+      <Circle cx={930} cy={120} r={220} fill="#818cf8" opacity={0.08} />
+      <Circle cx={110} cy={reportHeight - 110} r={260} fill="#10b981" opacity={0.07} />
+
+      <Rect x={44} y={44} width={992} height={reportHeight - 88} rx={58} fill="#111827" stroke="#334155" strokeWidth={2} />
+      <Rect x={88} y={88} width={904} height={176} rx={38} fill="#172235" stroke="#334155" strokeWidth={2} />
+      <Rect x={88} y={88} width={904} height={176} rx={38} fill="url(#reportAccent)" />
+
+      {showPhoto && profileImage ? (
+        <SvgImage href={{ uri: profileImage }} x={124} y={124} width={88} height={88} preserveAspectRatio="xMidYMid slice" />
+      ) : (
+        <>
+          <Circle cx={168} cy={168} r={44} fill="#7c3aed" stroke="#c0c1ff" strokeOpacity={0.28} strokeWidth={2} />
+          <SvgText x={168} y={179} fill="#ffffff" fontSize={34} fontWeight="800" textAnchor="middle">
+            {initials}
+          </SvgText>
+        </>
+      )}
+
+      <SvgText x={244} y={154} fill="#e2e2eb" fontSize={36} fontWeight="800">
+        {clipText(name, 28)}
+      </SvgText>
+      {meta ? (
+        <SvgText x={244} y={196} fill="#c7c4d7" fontSize={22} fontWeight="700">
+          {clipText(meta, 40)}
+        </SvgText>
+      ) : null}
+      <SvgText x={920} y={144} fill="#908fa0" fontSize={19} fontWeight="800" textAnchor="end">
+        STATEMENT PERIOD
+      </SvgText>
+      <SvgText x={920} y={188} fill="#a5b4fc" fontSize={30} fontWeight="900" textAnchor="end">
+        {report.monthLabel}
+      </SvgText>
+
+      <Line x1={88} x2={992} y1={304} y2={304} stroke="#334155" strokeWidth={2} />
+
+      <SvgText x={104} y={364} fill="#f8fafc" fontSize={42} fontWeight="900">
+        RideExpense Monthly Ledger
+      </SvgText>
+      <SvgText x={104} y={406} fill="#64748b" fontSize={22} fontWeight="700">
+        Export Center Financial Statement
+      </SvgText>
+
+      {[
+        ['Income', `Rs ${fmt(report.totalIncome)}`, C.income, 88],
+        ['Expenses', `Rs ${fmt(report.totalExpenses)}`, C.expense, 398],
+        ['Net Savings', `Rs ${fmt(report.netSavings)}`, C.primary, 708],
+      ].map(([label, value, color, x]) => (
+        <G key={label}>
+          <Rect x={x} y={462} width={284} height={160} rx={32} fill="#172235" stroke="#334155" strokeWidth={2} />
+          <SvgText x={x + 32} y={516} fill="#94a3b8" fontSize={20} fontWeight="900">
+            {label}
+          </SvgText>
+          <SvgText x={x + 32} y={578} fill={color} fontSize={label === 'Net Savings' ? 30 : 36} fontWeight="900">
+            {clipText(value, 16)}
+          </SvgText>
+        </G>
+      ))}
+
+      {renderBreakdownSection('EXPENSE BREAKDOWN', report.expenseRows, report.totalExpenses, expenseSectionY, C.expense)}
+      {renderBreakdownSection('INCOME BREAKDOWN', report.incomeRows, report.totalIncome, incomeSectionY, C.income)}
+
+      <Rect x={88} y={statsY} width={904} height={400} rx={34} fill="#172235" stroke="#334155" strokeWidth={2} />
+      <SvgText x={136} y={statsY + 68} fill="#cbd5e1" fontSize={26} fontWeight="900" letterSpacing={1.4}>
+        QUICK STATISTICS
+      </SvgText>
+      {[
+        ['TOTAL ENTRIES', String(report.entryCount), 136, statsY + 160],
+        ['SAVINGS', report.savingsSummary, 540, statsY + 160],
+        ['TOP EXPENSE', report.highestExpenseCategory, 136, statsY + 260],
+        ['TOP INCOME', report.highestIncomeCategory, 540, statsY + 260],
+        ['BEST EARNING DAY', report.bestEarningDay, 136, statsY + 360],
+        ['HIGHEST EXPENSE DAY', report.highestExpenseDay, 540, statsY + 360],
+      ].map(([label, value, x, y]) => (
+        <G key={label}>
+          <SvgText x={x} y={y - 32} fill="#64748b" fontSize={16} fontWeight="900">
+            {label}
+          </SvgText>
+          <SvgText x={x} y={y} fill="#e2e2eb" fontSize={22} fontWeight="900">
+            {clipText(value, 26)}
+          </SvgText>
+        </G>
+      ))}
+
+      <Line x1={88} x2={992} y1={footerY} y2={footerY} stroke="#334155" strokeWidth={2} />
+      <SvgText x={EXPORT_WIDTH / 2} y={footerY + 58} fill="#94a3b8" fontSize={22} fontWeight="900" textAnchor="middle" letterSpacing={0}>
+        RideXpense
+      </SvgText>
+      </Svg>
+    </View>
+  );
+}
+
+
 export default function ExportScreen({ navigation, route }) {
   const { selectedMonth, selectedYear } = useContext(MonthContext);
   const { profile, profileImage, reportPreferences } = useProfile();
+  const { addSystemNotification, notificationsEnabled } = useNotifications();
   const [entries, setEntries] = useState([]);
   const [month, setMonth] = useState(
     Number.isInteger(route?.params?.month) ? route.params.month : selectedMonth,
@@ -570,6 +551,8 @@ export default function ExportScreen({ navigation, route }) {
     Number.isInteger(route?.params?.year) ? route.params.year : selectedYear,
   );
   const [showMonthPicker, setShowMonthPicker] = useState(false);
+  const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [exportHistory, setExportHistory] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSharing, setIsSharing] = useState(false);
   const [renderReportImage, setRenderReportImage] = useState(false);
@@ -579,12 +562,36 @@ export default function ExportScreen({ navigation, route }) {
   const exportCacheRef = useRef(null);
   const hasLoadedEntries = useRef(false);
 
+
   useEffect(() => {
     if (Number.isInteger(route?.params?.month) && Number.isInteger(route?.params?.year)) {
       setMonth(route.params.month);
       setYear(route.params.year);
     }
   }, [route?.params?.month, route?.params?.year]);
+
+  useEffect(() => {
+    AsyncStorage.getItem('@rt_export_history').then((data) => {
+      if (data) {
+        try {
+          setExportHistory(JSON.parse(data));
+        } catch(e) {}
+      }
+    });
+  }, []);
+
+  const addHistoryEntry = async (monthLabel, actionType, status) => {
+    const newEntry = {
+      id: Date.now().toString(),
+      date: new Date().toISOString(),
+      monthLabel,
+      actionType,
+      status
+    };
+    const nextHistory = [newEntry, ...exportHistory];
+    setExportHistory(nextHistory);
+    await AsyncStorage.setItem('@rt_export_history', JSON.stringify(nextHistory));
+  };
 
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -715,33 +722,19 @@ export default function ExportScreen({ navigation, route }) {
     const fileName = getFileName(month, year, exportCacheKey);
     const file = new FileSystem.File(reportDir, fileName);
     setRenderReportImage(true);
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    // Wait for the native view to mount and lay out properly
+    await new Promise((resolve) => setTimeout(resolve, 800));
 
-    const base64 = await new Promise((resolve, reject) => {
-      if (!exportSvgRef.current?.toDataURL) {
-        reject(new Error('Report renderer is not ready yet'));
-        return;
-      }
-
-      exportSvgRef.current.toDataURL((data) => {
-        if (data) resolve(data);
-        else reject(new Error('Unable to generate report image'));
-      }, { width: EXPORT_WIDTH, height: getReportImageHeight(report) });
+    const uri = await captureRef(exportSvgRef, {
+      format: 'png',
+      quality: 1,
+      result: 'tmpfile'
     });
-
-    const jpg = await ImageManipulator.manipulateAsync(
-      `data:image/png;base64,${base64}`,
-      [],
-      {
-        compress: 0.94,
-        format: ImageManipulator.SaveFormat.JPEG,
-      }
-    );
 
     if (file.exists) {
       file.delete();
     }
-    new FileSystem.File(jpg.uri).copy(file);
+    new FileSystem.File(uri).copy(file);
     setRenderReportImage(false);
 
     if (!file.exists) {
@@ -770,6 +763,31 @@ export default function ExportScreen({ navigation, route }) {
         mimeType: 'image/jpeg',
         UTI: 'public.jpeg',
       });
+      await addHistoryEntry(report.monthLabel, 'Shared Report', 'Success');
+
+      const now = new Date();
+      if (notificationsEnabled) {
+        triggerPushNotification(
+          'Report Generated Successfully',
+          `Your report for ${report.monthLabel} was generated and shared.`,
+          { actionTarget: 'ExportCenter' },
+          'export_success.wav'
+        );
+      }
+
+      addSystemNotification({
+        id: `export-success-${now.getTime()}`,
+        type: 'system',
+        subtype: 'export-success',
+        title: 'Report Generated Successfully',
+        message: `Your report for ${report.monthLabel} was generated and shared.`,
+        createdAt: now.toISOString(),
+        read: false,
+        status: 'history',
+        actionTarget: 'ExportCenter',
+        ctaLabel: 'Open Export Center',
+        metadata: { type: 'export', timestamp: now.toISOString() },
+      }).catch(() => {});
     } catch (error) {
       Alert.alert('Share failed', error?.message || 'Unable to share this report right now.');
     } finally {
@@ -885,21 +903,16 @@ export default function ExportScreen({ navigation, route }) {
                     <Feather name="share-2" size={18} color="#0d0096" />
                     <Text style={s.primaryButtonText}>{isSharing ? 'Preparing...' : 'Share Report'}</Text>
                   </TouchableOpacity>
+                  <TouchableOpacity activeOpacity={0.88} style={s.secondaryButton} onPress={() => setShowHistoryModal(true)}>
+                    <Feather name="clock" size={18} color={C.primary} />
+                    <Text style={s.secondaryButtonText}>Report History</Text>
+                  </TouchableOpacity>
                 </View>
-
-                {renderReportImage ? (
-                  <ReportImageSvg
-                    svgRef={exportSvgRef}
-                    report={report}
-                    profile={profile}
-                    profileImage={profileImage}
-                    reportPreferences={reportPreferences}
-                  />
-                ) : null}
               </>
             )}
           </Animated.View>
         )}
+
       </ScrollView>
 
       <MonthYearPickerModal
@@ -909,6 +922,58 @@ export default function ExportScreen({ navigation, route }) {
         onClose={() => setShowMonthPicker(false)}
         onSelect={handleSelectMonth}
       />
+
+      <Modal visible={showHistoryModal} transparent animationType="slide" presentationStyle="pageSheet">
+        <View style={s.historyModalContainer}>
+          <SafeAreaView style={{ flex: 1 }}>
+            <View style={s.historyModalHeader}>
+              <Text style={s.historyModalTitle}>Report History</Text>
+              <TouchableOpacity style={s.historyModalCloseBtn} onPress={() => setShowHistoryModal(false)}>
+                <Feather name="x" size={20} color={C.textPrimary} />
+              </TouchableOpacity>
+            </View>
+            <ScrollView style={s.historyModalScroll} contentContainerStyle={s.historyModalContent}>
+              {exportHistory.length === 0 ? (
+                <View style={s.historyEmptyState}>
+                  <Feather name="clock" size={32} color={C.textDim} style={{ marginBottom: 16 }} />
+                  <Text style={s.historyEmptyText}>No export history yet.</Text>
+                </View>
+              ) : (
+                <View style={s.historyTable}>
+                  <View style={s.historyTableHeader}>
+                    <Text style={[s.historyHeaderCell, { flex: 1.2 }]}>Date</Text>
+                    <Text style={[s.historyHeaderCell, { flex: 1 }]}>Month</Text>
+                    <Text style={[s.historyHeaderCell, { flex: 1.2 }]}>Action</Text>
+                    <Text style={[s.historyHeaderCell, { width: 60, textAlign: 'right' }]}>Status</Text>
+                  </View>
+                  {exportHistory.map((item) => {
+                    const d = new Date(item.date);
+                    const formattedDate = `${d.getDate()} ${getMonthName(d.getFullYear(), d.getMonth()).substring(0,3)} ${d.getFullYear()}`;
+                    return (
+                      <View key={item.id} style={s.historyTableRow}>
+                        <Text style={[s.historyCell, { flex: 1.2 }]} numberOfLines={1}>{formattedDate}</Text>
+                        <Text style={[s.historyCell, { flex: 1, color: C.primary }]} numberOfLines={1}>{item.monthLabel}</Text>
+                        <Text style={[s.historyCell, { flex: 1.2 }]} numberOfLines={1}>{item.actionType}</Text>
+                        <Text style={[s.historyCell, { width: 60, textAlign: 'right', color: item.status === 'Success' ? C.income : C.error }]} numberOfLines={1}>{item.status}</Text>
+                      </View>
+                    );
+                  })}
+                </View>
+              )}
+            </ScrollView>
+          </SafeAreaView>
+        </View>
+      </Modal>
+
+      {renderReportImage ? (
+        <ReportImageSvg
+          svgRef={exportSvgRef}
+          report={report}
+          profile={profile}
+          profileImage={profileImage}
+          reportPreferences={reportPreferences}
+        />
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -1141,6 +1206,93 @@ const s = StyleSheet.create({
   },
   emptyCtaButton: { alignSelf: 'center', minWidth: 150 },
   primaryButtonText: { color: '#0d0096', fontSize: 15, fontWeight: '800' },
+  secondaryButton: {
+    height: 54,
+    borderRadius: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: C.surfaceLow,
+    borderWidth: 1,
+    borderColor: C.border,
+  },
+  secondaryButtonText: { color: C.primary, fontSize: 15, fontWeight: '700' },
+  historyModalContainer: {
+    flex: 1,
+    backgroundColor: C.bg,
+  },
+  historyModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: C.border,
+  },
+  historyModalTitle: {
+    color: C.textPrimary,
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  historyModalCloseBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: C.surfaceLow,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  historyModalScroll: {
+    flex: 1,
+  },
+  historyModalContent: {
+    padding: 18,
+    paddingBottom: 40,
+  },
+  historyEmptyState: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 40,
+  },
+  historyEmptyText: {
+    color: C.textDim,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  historyTable: {
+    borderRadius: 16,
+    backgroundColor: C.surface,
+    borderWidth: 1,
+    borderColor: C.border,
+    overflow: 'hidden',
+  },
+  historyTableHeader: {
+    flexDirection: 'row',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    backgroundColor: 'rgba(255,255,255,0.03)',
+    borderBottomWidth: 1,
+    borderBottomColor: C.border,
+  },
+  historyHeaderCell: {
+    color: C.textMuted,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  historyTableRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.02)',
+  },
+  historyCell: {
+    color: C.textPrimary,
+    fontSize: 12,
+  },
   emptyState: {
     minHeight: 520,
     borderRadius: 28,
@@ -1188,10 +1340,12 @@ const s = StyleSheet.create({
   emptyDescription: { marginTop: 10, marginBottom: 22, color: C.textMuted, fontSize: 14, lineHeight: 21, textAlign: 'center' },
   hiddenReport: {
     position: 'absolute',
-    left: -12000,
+    left: 0,
     top: 0,
     width: EXPORT_WIDTH,
     height: EXPORT_BASE_HEIGHT,
+    opacity: 0.01,
+    zIndex: -100,
   },
   skeletonBlock: { backgroundColor: '#262830', borderRadius: 12 },
 });

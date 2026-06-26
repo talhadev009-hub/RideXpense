@@ -256,16 +256,16 @@ export default function NotificationsScreen({ navigation }) {
         </TouchableOpacity>
 
         <View style={s.headerCenter}>
-          <Text style={s.headerTitle}>Notification Center</Text>
-          <Text style={s.headerSub}>
+          <Text style={s.headerTitle} numberOfLines={1} adjustsFontSizeToFit>Notification Center</Text>
+          <Text style={s.headerSub} numberOfLines={1}>
             {notifications.length ? `${centerStats.active} active • ${centerStats.history} history` : 'Local notification history'}
           </Text>
         </View>
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 }}>
           {canMarkAllAsRead && (
             <TouchableOpacity onPress={markAllAsRead} style={s.markAllBtn} activeOpacity={0.85}>
-              <Text style={s.markAllText}>Mark all</Text>
+              <Text style={s.markAllText} numberOfLines={1}>Mark all</Text>
             </TouchableOpacity>
           )}
           {notifications.length > 0 && (
@@ -307,7 +307,7 @@ export default function NotificationsScreen({ navigation }) {
         <Pressable style={s.modalOverlay} onPress={() => setShowClearModal(false)}>
           <Pressable style={s.modalCard} onPress={e => e.stopPropagation()}>
             <Text style={[s.modalTitle, { color: C.error }]}>Clear History?</Text>
-            <Text style={s.modalSub}>This will permanently delete all stored notification history. Scheduled future notifications will remain intact.</Text>
+            <Text style={s.modalSub}>This will permanently delete all stored notification history.</Text>
             
             <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
               <TouchableOpacity
@@ -370,7 +370,7 @@ const s = StyleSheet.create({
     color: C.textDim,
   },
   markAllBtn: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 8,
     paddingVertical: 10,
     borderRadius: 14,
     backgroundColor: 'rgba(192, 193, 255, 0.1)',
