@@ -9,6 +9,9 @@ import {
   Alert,
   Image,
   Modal,
+  Pressable,
+  TouchableHighlight,
+  PanResponder,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -257,13 +260,19 @@ function EmptyIllustration() {
 
 function MetricCard({ label, value, color, icon }) {
   return (
-    <View style={s.metricCard}>
+    <Pressable
+      delayPressIn={100}
+      style={({ pressed }) => [
+        s.metricCard,
+        pressed && { backgroundColor: `${color}25`, borderColor: `${color}50` }
+      ]}
+    >
       <View style={[s.metricIcon, { backgroundColor: `${color}18` }]}>
         <Feather name={icon} size={15} color={color} />
       </View>
       <Text style={s.metricLabel}>{label}</Text>
       <Text style={[s.metricValue, { color }]}>{value}</Text>
-    </View>
+    </Pressable>
   );
 }
 
@@ -562,6 +571,41 @@ export default function ExportScreen({ navigation, route }) {
   const exportCacheRef = useRef(null);
   const hasLoadedEntries = useRef(false);
 
+  const historyPanY = useRef(new Animated.Value(0)).current;
+  const historyPanResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponderCapture: (evt, gestureState) => {
+        return gestureState.dy > 5 && Math.abs(gestureState.dy) > Math.abs(gestureState.dx);
+      },
+      onMoveShouldSetPanResponder: (evt, gestureState) => {
+        return gestureState.dy > 5 && Math.abs(gestureState.dy) > Math.abs(gestureState.dx);
+      },
+      onPanResponderMove: (evt, gestureState) => {
+        if (gestureState.dy > 0) {
+          historyPanY.setValue(gestureState.dy);
+        }
+      },
+      onPanResponderRelease: (evt, gestureState) => {
+        if (gestureState.dy > 120 || gestureState.vy > 1.2) {
+          Animated.timing(historyPanY, {
+            toValue: 800,
+            duration: 250,
+            useNativeDriver: true
+          }).start(() => {
+            setShowHistoryModal(false);
+          });
+        } else {
+          Animated.spring(historyPanY, { 
+            toValue: 0, 
+            useNativeDriver: true,
+            bounciness: 8
+          }).start();
+        }
+      }
+    })
+  ).current;
+
 
   useEffect(() => {
     if (Number.isInteger(route?.params?.month) && Number.isInteger(route?.params?.year)) {
@@ -858,11 +902,16 @@ export default function ExportScreen({ navigation, route }) {
                   <View style={s.metricGrid}>
                     <MetricCard label="Total Income" value={`Rs ${fmt(report.totalIncome)}`} color={C.income} icon="trending-up" />
                     <MetricCard label="Total Expenses" value={`Rs ${fmt(report.totalExpenses)}`} color={C.expense} icon="trending-down" />
-                    <MetricCard label="Net Savings" value={`Rs ${fmt(report.netSavings)}`} color={C.primary} icon="pie-chart" />
+                    <MetricCard 
+                      label="Net Savings" 
+                      value={`Rs ${fmt(report.netSavings)}`} 
+                      color={report.netSavings > 0 ? C.income : (report.netSavings < 0 ? C.error : C.primary)} 
+                      icon="pie-chart" 
+                    />
                     <MetricCard
                       label={report.lossAmount > 0 ? 'Loss' : 'Savings Rate'}
                       value={report.lossAmount > 0 ? `Rs ${fmt(report.lossAmount)}` : `${report.savingsRate}%`}
-                      color={report.lossAmount > 0 ? C.expense : C.primaryDeep}
+                      color={report.netSavings > 0 ? C.income : (report.netSavings < 0 ? C.error : C.primary)}
                       icon={report.lossAmount > 0 ? 'alert-triangle' : 'percent'}
                     />
                   </View>
@@ -903,10 +952,19 @@ export default function ExportScreen({ navigation, route }) {
                     <Feather name="share-2" size={18} color="#0d0096" />
                     <Text style={s.primaryButtonText}>{isSharing ? 'Preparing...' : 'Share Report'}</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity activeOpacity={0.88} style={s.secondaryButton} onPress={() => setShowHistoryModal(true)}>
-                    <Feather name="clock" size={18} color={C.primary} />
-                    <Text style={s.secondaryButtonText}>Report History</Text>
-                  </TouchableOpacity>
+                  <TouchableHighlight
+                    underlayColor="rgba(255,255,255,0.15)"
+                    style={s.secondaryButton}
+                    onPress={() => {
+                      historyPanY.setValue(0);
+                      setShowHistoryModal(true);
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                      <Feather name="clock" size={18} color={C.primary} />
+                      <Text style={s.secondaryButtonText}>Report History</Text>
+                    </View>
+                  </TouchableHighlight>
                 </View>
               </>
             )}
@@ -923,14 +981,19 @@ export default function ExportScreen({ navigation, route }) {
         onSelect={handleSelectMonth}
       />
 
-      <Modal visible={showHistoryModal} transparent animationType="slide" presentationStyle="pageSheet">
-        <View style={s.historyModalContainer}>
+      <Modal visible={showHistoryModal} transparent animationType="slide" onRequestClose={() => setShowHistoryModal(false)}>
+        <Animated.View style={[s.historyModalContainer, { transform: [{ translateY: historyPanY }] }]}>
           <SafeAreaView style={{ flex: 1 }}>
-            <View style={s.historyModalHeader}>
-              <Text style={s.historyModalTitle}>Report History</Text>
-              <TouchableOpacity style={s.historyModalCloseBtn} onPress={() => setShowHistoryModal(false)}>
-                <Feather name="x" size={20} color={C.textPrimary} />
-              </TouchableOpacity>
+            <View style={s.historyModalHeader} {...historyPanResponder.panHandlers}>
+              <View style={{ alignItems: 'center', marginBottom: 16 }}>
+                <View style={{ width: 40, height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.15)' }} />
+              </View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Text style={s.historyModalTitle}>Report History</Text>
+                <TouchableOpacity style={s.historyModalCloseBtn} onPress={() => setShowHistoryModal(false)}>
+                  <Feather name="x" size={20} color={C.textPrimary} />
+                </TouchableOpacity>
+              </View>
             </View>
             <ScrollView style={s.historyModalScroll} contentContainerStyle={s.historyModalContent}>
               {exportHistory.length === 0 ? (
@@ -962,7 +1025,7 @@ export default function ExportScreen({ navigation, route }) {
               )}
             </ScrollView>
           </SafeAreaView>
-        </View>
+        </Animated.View>
       </Modal>
 
       {renderReportImage ? (
@@ -1223,11 +1286,11 @@ const s = StyleSheet.create({
     backgroundColor: C.bg,
   },
   historyModalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    backgroundColor: C.bg,
+    width: '100%',
     paddingHorizontal: 18,
-    paddingVertical: 16,
+    paddingTop: 24,
+    paddingBottom: 24,
     borderBottomWidth: 1,
     borderBottomColor: C.border,
   },

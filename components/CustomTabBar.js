@@ -11,18 +11,18 @@ const C = {
 
 const TAB_ORDER = { Dashboard: 0, History: 1, Add: 2, Reports: 3, Profile: 4 };
 
-function getIcon(route) {
+function getIcon(route, isFocused) {
   switch (route) {
     case 'Dashboard':
-      return 'grid-outline';
+      return isFocused ? 'grid' : 'grid-outline';
     case 'History':
-      return 'time-outline';
+      return isFocused ? 'time' : 'time-outline';
     case 'Reports':
-      return 'bar-chart-outline';
+      return isFocused ? 'bar-chart' : 'bar-chart-outline';
     case 'Profile':
-      return 'person-outline';
+      return isFocused ? 'person' : 'person-outline';
     default:
-      return 'ellipse';
+      return isFocused ? 'ellipse' : 'ellipse-outline';
   }
 }
 
@@ -65,7 +65,7 @@ export default function CustomTabBar({ state, navigation }) {
         hitSlop={10}
       >
         <Ionicons
-          name={getIcon(routeName)}
+          name={getIcon(routeName, isFocused)}
           size={20}
           color={isFocused ? C.active : C.muted}
         />
