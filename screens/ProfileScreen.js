@@ -473,14 +473,16 @@ export default function ProfileScreen({ navigation }) {
               </TouchableOpacity>
 
               {/* Reset All Data */}
-              <TouchableOpacity
-                style={s.devBtn}
-                activeOpacity={0.8}
-                onPress={() => setShowResetModal(true)}
-              >
-                <Feather name="trash-2" size={16} color={C.error} />
-                <Text style={s.devBtnText}>Reset All Data (App Reset)</Text>
-              </TouchableOpacity>
+              {__DEV__ && (
+                <TouchableOpacity
+                  style={s.devBtn}
+                  activeOpacity={0.8}
+                  onPress={() => setShowResetModal(true)}
+                >
+                  <Feather name="trash-2" size={16} color={C.error} />
+                  <Text style={s.devBtnText}>Reset All Data (App Reset)</Text>
+                </TouchableOpacity>
+              )}
             </View>
           </>
         )}

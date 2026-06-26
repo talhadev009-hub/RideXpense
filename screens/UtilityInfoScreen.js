@@ -117,7 +117,7 @@ export default function UtilityInfoScreen({ navigation, route }) {
 
           <View style={s.infoCard}>
             <Text style={s.body}>
-              We are constantly working to improve RideXpense. If you have feature requests, bug reports, or general feedback, please let us know via email!
+              Feedback submissions will be enabled in a future update.
             </Text>
           </View>
 
@@ -130,67 +130,78 @@ export default function UtilityInfoScreen({ navigation, route }) {
     );
   }
 
-  if (type === 'privacy') {
+  if (type === 'legal') {
     return (
       <SafeAreaView style={s.safeArea}>
-        {renderHeader('Privacy Policy')}
+        {renderHeader('Legal & Privacy')}
         <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
-          <Text style={s.title}>Privacy Policy</Text>
-          <Text style={s.subtitle}>Your data remains strictly on your device.</Text>
-
+          <View style={[s.heroIconWrap, { backgroundColor: '#4ade8018', marginBottom: 16 }]}>
+            <Feather name="shield" size={28} color="#4ade80" />
+          </View>
+          <Text style={s.title}>Legal & Privacy</Text>
+          
           <View style={s.infoCard}>
-            <Text style={s.body}>
-              RideXpense currently stores all financial records locally on the user's device.
-            </Text>
-            <Text style={[s.body, { marginTop: 12 }]}>
-              We do not collect, access, transmit or sell earnings, expenses or generated reports. Reports remain visible only to the user unless the user explicitly exports or shares them.
-            </Text>
-            <Text style={[s.body, { marginTop: 12 }]}>
-              Future versions may introduce optional cloud backup and synchronization features. Users will be informed before any cloud features are enabled.
-            </Text>
+            <Text style={s.noteLabel}>1. PRIVACY</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>RideXpense currently stores all financial records locally on the user's device.</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>We do not collect, access, transmit, analyze or sell earnings, expenses or generated reports.</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>Reports remain visible only to the user unless the user explicitly chooses to export or share them.</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>Future versions may introduce optional cloud backup and synchronization features. Users will be informed before any cloud functionality is enabled.</Text>
           </View>
 
-          <Text style={[s.title, { fontSize: 20, marginTop: 24, marginBottom: 8 }]}>Notification Permissions</Text>
           <View style={s.infoCard}>
-            <Text style={s.body}>RideXpense requests notification permission only for:</Text>
-            <View style={{ marginTop: 8, paddingLeft: 8 }}>
+            <Text style={s.noteLabel}>2. DATA STORAGE</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>All RideXpense data currently remains on the user's device.</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>This includes:</Text>
+            <View style={{ marginTop: 4, paddingLeft: 8 }}>
+              <Text style={s.bulletPoint}>• Income records</Text>
+              <Text style={s.bulletPoint}>• Expense records</Text>
+              <Text style={s.bulletPoint}>• Analytics</Text>
+              <Text style={s.bulletPoint}>• Generated reports</Text>
+              <Text style={s.bulletPoint}>• Notification preferences</Text>
+            </View>
+            <Text style={[s.body, { marginTop: 4 }]}>RideXpense Team cannot access this information.</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>Users retain full ownership and control of their data.</Text>
+          </View>
+
+          <View style={s.infoCard}>
+            <Text style={s.noteLabel}>3. NOTIFICATIONS</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>RideXpense requests notification permission only for:</Text>
+            <View style={{ marginTop: 4, paddingLeft: 8 }}>
               <Text style={s.bulletPoint}>• Income reminders</Text>
               <Text style={s.bulletPoint}>• Expense reminders</Text>
               <Text style={s.bulletPoint}>• Monthly insights</Text>
               <Text style={s.bulletPoint}>• Report completion notifications</Text>
             </View>
-            <Text style={[s.body, { marginTop: 12 }]}>
-              Internal notifications are designed to remain helpful and non-intrusive. Users may disable notifications at any time in Preferences.
-            </Text>
+            <Text style={[s.body, { marginTop: 4 }]}>Internal notifications are designed to assist record keeping and remain non-intrusive.</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>Users may disable notifications at any time from system settings.</Text>
           </View>
-        </ScrollView>
-      </SafeAreaView>
-    );
-  }
-
-  if (type === 'terms') {
-    return (
-      <SafeAreaView style={s.safeArea}>
-        {renderHeader('Terms & Conditions')}
-        <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
-          <Text style={s.title}>Terms & Conditions</Text>
-          <Text style={s.subtitle}>Usage guidelines and agreements.</Text>
 
           <View style={s.infoCard}>
-            <Text style={s.body}>
-              RideXpense is intended solely as a personal financial tracking tool for ride-hailing drivers.
-            </Text>
-            <Text style={[s.body, { marginTop: 12 }]}>The application does not provide:</Text>
-            <View style={{ marginTop: 8, paddingLeft: 8 }}>
+            <Text style={s.noteLabel}>4. TERMS OF USE</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>RideXpense is intended solely as a personal financial tracking tool for ride-hailing drivers.</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>The application does not provide:</Text>
+            <View style={{ marginTop: 4, paddingLeft: 8 }}>
               <Text style={s.bulletPoint}>• Financial advice</Text>
-              <Text style={s.bulletPoint}>• Investment advice</Text>
               <Text style={s.bulletPoint}>• Tax advice</Text>
+              <Text style={s.bulletPoint}>• Investment advice</Text>
               <Text style={s.bulletPoint}>• Accounting services</Text>
             </View>
-            <Text style={[s.body, { marginTop: 12 }]}>
-              Users remain responsible for verifying the accuracy of exported reports and financial records.
-            </Text>
+            <Text style={[s.body, { marginTop: 4 }]}>Users remain responsible for verifying the accuracy of exported reports and financial records.</Text>
           </View>
+
+          <View style={s.infoCard}>
+            <Text style={s.noteLabel}>5. CONTACT INFORMATION</Text>
+            <Text style={[s.body, { marginTop: 8, color: C.textPrimary }]}>Developer: RideXpense Team</Text>
+            <Text style={[s.body, { marginTop: 4 }]}>Tagline: Because Every Drop of Fuel Counts.</Text>
+            <Text style={[s.body, { marginTop: 4 }]}>Support Email: contact.talharasheed@gmail.com</Text>
+            <Text style={[s.body, { marginTop: 4 }]}>Expected Response Time: Within 24 hours</Text>
+            
+            <View style={{ marginTop: 16, paddingTop: 16, borderTopWidth: 1, borderTopColor: C.border }}>
+              <Text style={s.metaText}>Version 1.0.0 (Build 1)</Text>
+              <Text style={s.metaText}>© 2026 RideXpense</Text>
+            </View>
+          </View>
+
         </ScrollView>
       </SafeAreaView>
     );
@@ -209,7 +220,7 @@ export default function UtilityInfoScreen({ navigation, route }) {
 
           <View style={s.infoCard}>
             <Text style={s.body}>
-              We are working hard to prepare RideXpense for its public release. Once it is available on the Google Play Store, you'll be able to leave a rating and review here.
+              Rating will become available after the Play Store launch.
             </Text>
           </View>
         </ScrollView>
