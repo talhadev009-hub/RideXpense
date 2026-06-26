@@ -82,6 +82,7 @@ export default function AddEntryScreen({ navigation, route }) {
   const temporaryDateRef = useRef(false);
   const appliedExportMonthTokenRef = useRef(null);
   
+  const [showSuccess, setShowSuccess] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
   const { profile } = useProfile();
   const { refreshNotifications } = useNotifications();
@@ -216,7 +217,7 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
         });
       }
 
-      navTimeout.current = setTimeout(() => navigation.goBack(), 1200);
+      setShowSuccess(true);
     } catch (e) {
       console.log('Save error:', e);
     }
@@ -343,16 +344,57 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
           </View>
         </ScrollView>
 
+        {showSuccess && (
+          <View style={[StyleSheet.absoluteFill, { backgroundColor: C.bg, zIndex: 100, paddingHorizontal: 24, justifyContent: 'center' }]}>
+            <View style={{ alignItems: 'center', marginBottom: 40 }}>
+              <Ionicons name="checkmark-circle" size={72} color={C.tertiary} />
+              <Text style={{ marginTop: 24, color: C.textPrimary, fontSize: 22, fontWeight: '800', textAlign: 'center' }}>
+                {type === 'income' ? 'Income added successfully.' : 'Expense added successfully.'}
+              </Text>
+            </View>
+            <TouchableOpacity 
+              style={s.saveBtn}
+              onPress={() => setShowSuccess(false)}
+            >
+              <Ionicons name="add-circle-outline" size={20} color="#0d0096" />
+              <Text style={s.saveTxt}>Add Another {type === 'income' ? 'Income' : 'Expense'}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity 
+              style={{ 
+                marginTop: 16, 
+                backgroundColor: C.surfaceLow, 
+                borderRadius: 16, 
+                paddingVertical: 18, 
+                flexDirection: 'row', 
+                alignItems: 'center', 
+                justifyContent: 'center', 
+                gap: 10,
+                borderWidth: 1,
+                borderColor: '#282a30'
+              }}
+              onPress={() => {
+                setShowSuccess(false);
+                navigation.navigate('History');
+              }}
+            >
+              <Feather name="clock" size={18} color={C.primary} />
+              <Text style={{ fontSize: 17, fontWeight: '700', color: C.primary }}>View History</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
         {/* Save button — always visible above keyboard */}
-        <View style={s.saveWrap}>
-          <TouchableOpacity
-            style={s.saveBtn}
-            onPress={() => { Keyboard.dismiss(); save(); }}
-          >
-            <Feather name="check" size={20} color="#0d0096" />
-            <Text style={s.saveTxt}>Save Entry</Text>
-          </TouchableOpacity>
-        </View>
+        {!showSuccess && (
+          <View style={s.saveWrap}>
+            <TouchableOpacity
+              style={s.saveBtn}
+              onPress={() => { Keyboard.dismiss(); save(); }}
+            >
+              <Feather name="check" size={20} color="#0d0096" />
+              <Text style={s.saveTxt}>Save Entry</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
       </KeyboardAvoidingView>
     </SafeAreaView>
