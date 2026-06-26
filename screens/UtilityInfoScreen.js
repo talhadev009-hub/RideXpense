@@ -1,7 +1,8 @@
-import React, { useMemo } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import React from 'react';
+import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Linking, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
 
 const C = {
   bg: '#0f1117',
@@ -17,158 +18,246 @@ const C = {
   textDim: '#908fa0',
 };
 
-const CONTENT = {
-  feedback: {
-    icon: 'message-square',
-    title: 'Feedback',
-    subtitle: 'Product feedback is being shaped into a dedicated local flow.',
-    body: 'This area is ready for future issue reports, feature requests, and structured feedback sync once the app adds cloud services.',
-    accent: C.tertiary,
-  },
-  'rate-app': {
-    icon: 'star',
-    title: 'Rate App',
-    subtitle: 'Store review support is prepared for a later release.',
-    body: 'We will connect this to the real app store review flow when platform packaging and release distribution are finalized.',
-    accent: '#fbbf24',
-  },
-  support: {
-    icon: 'life-buoy',
-    title: 'Support',
-    subtitle: 'A dedicated support path is planned for troubleshooting and help.',
-    body: 'This screen is intentionally simple today so it can later grow into FAQs, recovery tools, and direct support contact without changing the menu architecture.',
-    accent: C.secondary,
-  },
-  about: {
-    icon: 'info',
-    title: 'About RideXpense',
-    subtitle: 'Local-first expense tracking with analytics and notification intelligence.',
-    body: 'RideXpense is structured to support notifications, exports, backups, and cloud sync later while keeping today’s experience fast and private on device.',
-    accent: C.primary,
-  },
-};
-
 export default function UtilityInfoScreen({ navigation, route }) {
   const type = route.params?.type || 'about';
-  const content = useMemo(() => CONTENT[type] || CONTENT.about, [type]);
 
-  return (
-    <SafeAreaView style={s.safeArea}>
-      <View style={s.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={s.headerBtn} hitSlop={10}>
-          <Feather name="arrow-left" size={22} color={C.textPrimary} />
-        </TouchableOpacity>
-        <Text style={s.headerTitle}>{content.title}</Text>
-      </View>
-
-      <View style={s.content}>
-        <View style={[s.heroIconWrap, { backgroundColor: `${content.accent}18` }]}>
-          <Feather name={content.icon} size={28} color={content.accent} />
-        </View>
-
-        <Text style={s.title}>{content.title}</Text>
-        <Text style={s.subtitle}>{content.subtitle}</Text>
-
-        <View style={s.infoCard}>
-          <Text style={s.body}>{content.body}</Text>
-        </View>
-
-        <View style={s.noteCard}>
-          <Text style={s.noteLabel}>Prepared For Future Scale</Text>
-          <Text style={s.noteText}>
-            This route is intentionally lightweight today so it can later connect to store reviews, contact flows, help docs, or backend-driven tools without reworking the hub entry structure.
-          </Text>
-        </View>
-      </View>
-    </SafeAreaView>
+  const renderHeader = (title) => (
+    <View style={s.header}>
+      <TouchableOpacity onPress={() => navigation.goBack()} style={s.headerBtn} hitSlop={10}>
+        <Feather name="arrow-left" size={22} color={C.textPrimary} />
+      </TouchableOpacity>
+      <Text style={s.headerTitle}>{title}</Text>
+    </View>
   );
+
+  const openEmail = (subject = '') => {
+    Linking.openURL(`mailto:contact.talharasheed@gmail.com?subject=${encodeURIComponent(subject)}`)
+      .catch(() => Alert.alert('Error', 'Could not open email client.'));
+  };
+
+  const copyEmail = async () => {
+    await Clipboard.setStringAsync('contact.talharasheed@gmail.com');
+    Alert.alert('Copied', 'Email address copied to clipboard.');
+  };
+
+  if (type === 'about') {
+    return (
+      <SafeAreaView style={s.safeArea}>
+        {renderHeader('About')}
+        <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
+          <View style={[s.heroIconWrap, { backgroundColor: `${C.primary}18`, marginBottom: 16 }]}>
+            <Feather name="info" size={28} color={C.primary} />
+          </View>
+          <Text style={s.title}>RideXpense</Text>
+          <Text style={s.subtitle}>Because Every Drop of Fuel Counts.</Text>
+
+          <View style={s.infoCard}>
+            <Text style={s.body}>
+              RideXpense was built for ride-hailing drivers who want a simple and professional way to manage earnings, expenses and business performance.
+            </Text>
+            <Text style={[s.body, { marginTop: 12 }]}>
+              Track daily income, fuel expenses, maintenance costs and business insights in one place while maintaining complete control over your data.
+            </Text>
+          </View>
+
+          <View style={[s.infoCard, { marginTop: 16 }]}>
+            <Text style={s.noteLabel}>DEVELOPER</Text>
+            <Text style={[s.body, { marginTop: 4, color: C.textPrimary }]}>RideXpense Team</Text>
+          </View>
+
+          <View style={s.footerMeta}>
+            <Text style={s.metaText}>Version 1.0.0</Text>
+            <Text style={s.metaText}>Build 1</Text>
+            <Text style={s.metaText}>© 2026 RideXpense</Text>
+          </View>
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
+  if (type === 'support') {
+    return (
+      <SafeAreaView style={s.safeArea}>
+        {renderHeader('Support')}
+        <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
+          <View style={[s.heroIconWrap, { backgroundColor: `${C.secondary}18`, marginBottom: 16 }]}>
+            <Feather name="life-buoy" size={28} color={C.secondary} />
+          </View>
+          <Text style={s.title}>Need help or found an issue?</Text>
+          <Text style={s.subtitle}>Contact us at: contact.talharasheed@gmail.com</Text>
+
+          <View style={s.infoCard}>
+            <Text style={s.body}>Typical response time: Within 24 hours.</Text>
+          </View>
+
+          <TouchableOpacity style={[s.actionBtn, { marginTop: 24 }]} onPress={() => openEmail('RideXpense Support')}>
+            <Feather name="mail" size={18} color="#0d0096" />
+            <Text style={s.actionBtnText}>Open Email Client</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity style={s.secondaryBtn} onPress={copyEmail}>
+            <Feather name="copy" size={18} color={C.textPrimary} />
+            <Text style={s.secondaryBtnText}>Copy Email Address</Text>
+          </TouchableOpacity>
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
+  if (type === 'feedback') {
+    return (
+      <SafeAreaView style={s.safeArea}>
+        {renderHeader('Feedback')}
+        <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
+          <View style={[s.heroIconWrap, { backgroundColor: `${C.tertiary}18`, marginBottom: 16 }]}>
+            <Feather name="message-square" size={28} color={C.tertiary} />
+          </View>
+          <Text style={s.title}>Send Feedback</Text>
+          <Text style={s.subtitle}>Help us improve the RideXpense experience.</Text>
+
+          <View style={s.infoCard}>
+            <Text style={s.body}>
+              We are constantly working to improve RideXpense. If you have feature requests, bug reports, or general feedback, please let us know via email!
+            </Text>
+          </View>
+
+          <TouchableOpacity style={[s.actionBtn, { marginTop: 24 }]} onPress={() => openEmail('RideXpense Feedback')}>
+            <Feather name="mail" size={18} color="#0d0096" />
+            <Text style={s.actionBtnText}>Send Feedback via Email</Text>
+          </TouchableOpacity>
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
+  if (type === 'privacy') {
+    return (
+      <SafeAreaView style={s.safeArea}>
+        {renderHeader('Privacy Policy')}
+        <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
+          <Text style={s.title}>Privacy Policy</Text>
+          <Text style={s.subtitle}>Your data remains strictly on your device.</Text>
+
+          <View style={s.infoCard}>
+            <Text style={s.body}>
+              RideXpense currently stores all financial records locally on the user's device.
+            </Text>
+            <Text style={[s.body, { marginTop: 12 }]}>
+              We do not collect, access, transmit or sell earnings, expenses or generated reports. Reports remain visible only to the user unless the user explicitly exports or shares them.
+            </Text>
+            <Text style={[s.body, { marginTop: 12 }]}>
+              Future versions may introduce optional cloud backup and synchronization features. Users will be informed before any cloud features are enabled.
+            </Text>
+          </View>
+
+          <Text style={[s.title, { fontSize: 20, marginTop: 24, marginBottom: 8 }]}>Notification Permissions</Text>
+          <View style={s.infoCard}>
+            <Text style={s.body}>RideXpense requests notification permission only for:</Text>
+            <View style={{ marginTop: 8, paddingLeft: 8 }}>
+              <Text style={s.bulletPoint}>• Income reminders</Text>
+              <Text style={s.bulletPoint}>• Expense reminders</Text>
+              <Text style={s.bulletPoint}>• Monthly insights</Text>
+              <Text style={s.bulletPoint}>• Report completion notifications</Text>
+            </View>
+            <Text style={[s.body, { marginTop: 12 }]}>
+              Internal notifications are designed to remain helpful and non-intrusive. Users may disable notifications at any time in Preferences.
+            </Text>
+          </View>
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
+  if (type === 'terms') {
+    return (
+      <SafeAreaView style={s.safeArea}>
+        {renderHeader('Terms & Conditions')}
+        <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
+          <Text style={s.title}>Terms & Conditions</Text>
+          <Text style={s.subtitle}>Usage guidelines and agreements.</Text>
+
+          <View style={s.infoCard}>
+            <Text style={s.body}>
+              RideXpense is intended solely as a personal financial tracking tool for ride-hailing drivers.
+            </Text>
+            <Text style={[s.body, { marginTop: 12 }]}>The application does not provide:</Text>
+            <View style={{ marginTop: 8, paddingLeft: 8 }}>
+              <Text style={s.bulletPoint}>• Financial advice</Text>
+              <Text style={s.bulletPoint}>• Investment advice</Text>
+              <Text style={s.bulletPoint}>• Tax advice</Text>
+              <Text style={s.bulletPoint}>• Accounting services</Text>
+            </View>
+            <Text style={[s.body, { marginTop: 12 }]}>
+              Users remain responsible for verifying the accuracy of exported reports and financial records.
+            </Text>
+          </View>
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
+  if (type === 'rate-app') {
+    return (
+      <SafeAreaView style={s.safeArea}>
+        {renderHeader('Rate RideXpense')}
+        <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
+          <View style={[s.heroIconWrap, { backgroundColor: '#fbbf2418', marginBottom: 16 }]}>
+            <Feather name="star" size={28} color="#fbbf24" />
+          </View>
+          <Text style={s.title}>Rate RideXpense</Text>
+          <Text style={s.subtitle}>Coming soon to the Play Store!</Text>
+
+          <View style={s.infoCard}>
+            <Text style={s.body}>
+              We are working hard to prepare RideXpense for its public release. Once it is available on the Google Play Store, you'll be able to leave a rating and review here.
+            </Text>
+          </View>
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
+  return null;
 }
 
 const s = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: C.bg,
-  },
+  safeArea: { flex: 1, backgroundColor: C.bg },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 18,
-    paddingTop: 8,
-    paddingBottom: 12,
-    gap: 12,
+    flexDirection: 'row', alignItems: 'center',
+    paddingHorizontal: 18, paddingTop: 8, paddingBottom: 12, gap: 12,
   },
   headerBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: C.surfaceLow,
-    borderWidth: 1,
-    borderColor: C.border,
-    alignItems: 'center',
-    justifyContent: 'center',
+    width: 40, height: 40, borderRadius: 20, backgroundColor: C.surfaceLow,
+    borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center',
   },
-  headerTitle: {
-    color: C.textPrimary,
-    fontSize: 22,
-    fontWeight: '800',
-  },
-  content: {
-    paddingHorizontal: 18,
-    paddingTop: 14,
-  },
+  headerTitle: { color: C.textPrimary, fontSize: 22, fontWeight: '800' },
+  content: { paddingHorizontal: 18, paddingTop: 14, paddingBottom: 60 },
   heroIconWrap: {
-    width: 72,
-    height: 72,
-    borderRadius: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.06)',
+    width: 72, height: 72, borderRadius: 24, alignItems: 'center', justifyContent: 'center',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.06)',
   },
-  title: {
-    marginTop: 18,
-    color: C.textPrimary,
-    fontSize: 28,
-    fontWeight: '800',
-  },
-  subtitle: {
-    marginTop: 8,
-    color: C.textMuted,
-    fontSize: 14,
-    lineHeight: 21,
-  },
+  title: { color: C.textPrimary, fontSize: 28, fontWeight: '800' },
+  subtitle: { marginTop: 8, color: C.textMuted, fontSize: 14, lineHeight: 21 },
   infoCard: {
-    marginTop: 22,
-    borderRadius: 22,
-    padding: 18,
-    backgroundColor: C.surface,
-    borderWidth: 1,
-    borderColor: C.border,
+    marginTop: 22, borderRadius: 22, padding: 18, backgroundColor: C.surface,
+    borderWidth: 1, borderColor: C.border,
   },
-  body: {
-    color: C.textMuted,
-    fontSize: 14,
-    lineHeight: 22,
-  },
-  noteCard: {
-    marginTop: 14,
-    borderRadius: 20,
-    padding: 16,
-    backgroundColor: C.surfaceLow,
-    borderWidth: 1,
-    borderColor: C.border,
-  },
+  body: { color: C.textMuted, fontSize: 14, lineHeight: 22 },
+  bulletPoint: { color: C.textMuted, fontSize: 14, lineHeight: 24, marginBottom: 4 },
   noteLabel: {
-    color: C.primary,
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 1,
-    textTransform: 'uppercase',
+    color: C.primary, fontSize: 11, fontWeight: '800', letterSpacing: 1, textTransform: 'uppercase',
   },
-  noteText: {
-    marginTop: 8,
-    color: C.textDim,
-    fontSize: 13,
-    lineHeight: 20,
+  footerMeta: { marginTop: 40, alignItems: 'center' },
+  metaText: { color: C.textDim, fontSize: 12, marginBottom: 4 },
+  actionBtn: {
+    backgroundColor: C.primary, borderRadius: 16, height: 56,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
   },
+  actionBtnText: { color: '#0d0096', fontSize: 16, fontWeight: '700' },
+  secondaryBtn: {
+    backgroundColor: C.surfaceLow, borderRadius: 16, height: 56, marginTop: 12,
+    borderWidth: 1, borderColor: C.border,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
+  },
+  secondaryBtnText: { color: C.textPrimary, fontSize: 16, fontWeight: '700' },
 });

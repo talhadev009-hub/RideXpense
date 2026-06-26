@@ -277,13 +277,6 @@ export default function ProfileScreen({ navigation }) {
               />
             </View>
           </TouchableOpacity>
-          
-          <TouchableOpacity style={s.actionRow} onPress={() => setShowResetModal(true)}>
-            <View style={[s.actionIconWrap, { backgroundColor: 'rgba(255, 180, 171, 0.1)' }]}>
-              <Feather name="trash-2" size={18} color={C.error} />
-            </View>
-            <Text style={[s.actionText, { color: C.error }]}>Reset All Data</Text>
-          </TouchableOpacity>
         </View>
 
         {/* Developer Test Notifications */}
@@ -477,6 +470,16 @@ export default function ProfileScreen({ navigation }) {
               >
                 <Feather name="trash-2" size={16} color={C.error} />
                 <Text style={s.devBtnText}>Clear Notification History</Text>
+              </TouchableOpacity>
+
+              {/* Reset All Data */}
+              <TouchableOpacity
+                style={s.devBtn}
+                activeOpacity={0.8}
+                onPress={() => setShowResetModal(true)}
+              >
+                <Feather name="trash-2" size={16} color={C.error} />
+                <Text style={s.devBtnText}>Reset All Data (App Reset)</Text>
               </TouchableOpacity>
             </View>
           </>

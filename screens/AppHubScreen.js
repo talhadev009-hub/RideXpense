@@ -37,6 +37,14 @@ function buildMenuItems(unreadCount) {
       badge: unreadCount > 0 ? (unreadCount > 9 ? '9+' : String(unreadCount)) : null,
     },
     {
+      id: 'export',
+      icon: 'download',
+      title: 'Export Center',
+      subtitle: 'Create and share monthly reports',
+      accent: C.primary,
+      target: 'ExportCenter',
+    },
+    {
       id: 'feedback',
       icon: 'message-square',
       title: 'Feedback',
@@ -44,15 +52,6 @@ function buildMenuItems(unreadCount) {
       accent: C.tertiary,
       target: 'UtilityInfo',
       params: { type: 'feedback' },
-    },
-    {
-      id: 'rate-app',
-      icon: 'star',
-      title: 'Rate App',
-      subtitle: 'Prepare your store review and rating workflow',
-      accent: '#fbbf24',
-      target: 'UtilityInfo',
-      params: { type: 'rate-app' },
     },
     {
       id: 'support',
@@ -64,6 +63,24 @@ function buildMenuItems(unreadCount) {
       params: { type: 'support' },
     },
     {
+      id: 'privacy',
+      icon: 'shield',
+      title: 'Privacy Policy',
+      subtitle: 'How we protect your local data',
+      accent: '#4ade80',
+      target: 'UtilityInfo',
+      params: { type: 'privacy' },
+    },
+    {
+      id: 'terms',
+      icon: 'file-text',
+      title: 'Terms & Conditions',
+      subtitle: 'Usage guidelines and agreements',
+      accent: '#fca5a5',
+      target: 'UtilityInfo',
+      params: { type: 'terms' },
+    },
+    {
       id: 'about',
       icon: 'info',
       title: 'About',
@@ -73,21 +90,13 @@ function buildMenuItems(unreadCount) {
       params: { type: 'about' },
     },
     {
-      id: 'export',
-      icon: 'download',
-      title: 'Export Center',
-      subtitle: 'Create and share monthly reports',
-      accent: C.primary,
-      target: 'ExportCenter',
-    },
-    {
-      id: 'backup',
-      icon: 'database',
-      title: 'Backup / Restore',
-      subtitle: 'Local backup and cloud restore architecture is prepared',
-      accent: C.textDim,
-      disabled: true,
-      badge: FUTURE_BADGE,
+      id: 'rate-app',
+      icon: 'star',
+      title: 'Rate RideXpense',
+      subtitle: 'Prepare your store review and rating workflow',
+      accent: '#fbbf24',
+      target: 'UtilityInfo',
+      params: { type: 'rate-app' },
     },
   ];
 }
@@ -170,13 +179,6 @@ export default function AppHubScreen({ navigation }) {
         initialNumToRender={7}
         maxToRenderPerBatch={7}
         windowSize={7}
-        ListFooterComponent={(
-          <View style={s.footerNote}>
-            <Text style={s.footerText}>
-              This hub is local-first today and structured to grow into export, backup, sync, and multi-device tools later.
-            </Text>
-          </View>
-        )}
       />
     </SafeAreaView>
   );
