@@ -46,7 +46,7 @@ export default function ProfileHeader() {
         ) : null}
       </TouchableOpacity>
 
-      <Text style={s.brandTitle}>RIDEXPENSE</Text>
+      <Text style={s.brandTitle}>RideXpense</Text>
 
       <TouchableOpacity
         style={s.avatarCircle}

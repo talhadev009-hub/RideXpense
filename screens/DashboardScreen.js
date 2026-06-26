@@ -437,7 +437,7 @@ export default function DashboardScreen({ navigation }) {
 
         {/* 2x2 Cards */}
         <View style={s.grid}>
-          <View style={s.card}>
+          <Pressable delayPressIn={75} style={({ pressed }) => [s.card, pressed && { backgroundColor: 'rgba(74, 222, 128, 0.15)' }]}>
             <View style={[s.cardIconWrap, { backgroundColor: 'rgba(74, 222, 128, 0.1)' }]}>
               <MaterialCommunityIcons name="wallet" size={16} color="#4ade80" />
             </View>
@@ -447,8 +447,8 @@ export default function DashboardScreen({ navigation }) {
               <Text style={[s.valNum, { color: C.tertiary }]}>{Math.round(inc).toLocaleString('en')}</Text>
             </View>
             <DiffBadge d={dInc} positiveIsGood={true} />
-          </View>
-          <View style={s.card}>
+          </Pressable>
+          <Pressable delayPressIn={75} style={({ pressed }) => [s.card, pressed && { backgroundColor: 'rgba(244, 63, 94, 0.15)' }]}>
             <View style={[s.cardIconWrap, { backgroundColor: 'rgba(244, 63, 94, 0.1)' }]}>
               <MaterialCommunityIcons name="receipt" size={16} color="#f43f5e" />
             </View>
@@ -458,8 +458,8 @@ export default function DashboardScreen({ navigation }) {
               <Text style={[s.valNum, { color: C.error }]}>{Math.round(exp).toLocaleString('en')}</Text>
             </View>
             <DiffBadge d={dExp} positiveIsGood={false} />
-          </View>
-          <View style={s.card}>
+          </Pressable>
+          <Pressable delayPressIn={75} style={({ pressed }) => [s.card, pressed && { backgroundColor: net >= 0 ? 'rgba(74, 222, 128, 0.15)' : 'rgba(244, 63, 94, 0.15)' }]}>
             <View style={[s.cardIconWrap, { backgroundColor: 'rgba(56, 189, 248, 0.1)' }]}>
               <MaterialCommunityIcons name="piggy-bank" size={16} color="#38bdf8" />
             </View>
@@ -469,8 +469,8 @@ export default function DashboardScreen({ navigation }) {
               <Text style={[s.valNum, { color: C.secondary }]}>{Math.round(net).toLocaleString('en')}</Text>
             </View>
             <DiffBadge d={dNet} positiveIsGood={true} />
-          </View>
-          <View style={s.card}>
+          </Pressable>
+          <Pressable delayPressIn={75} style={({ pressed }) => [s.card, pressed && { backgroundColor: rate >= 0 ? 'rgba(74, 222, 128, 0.15)' : 'rgba(244, 63, 94, 0.15)' }]}>
             <View style={[s.cardIconWrap, { backgroundColor: 'rgba(192, 193, 255, 0.1)' }]}>
               <MaterialCommunityIcons name="chart-line" size={16} color="#c0c1ff" />
             </View>
@@ -479,7 +479,7 @@ export default function DashboardScreen({ navigation }) {
               <Text style={[s.valNum, { color: C.amber }]}>{rate}</Text>
               <Text style={[s.valCurrency, { color: C.amber }]}> %</Text>
             </View>
-          </View>
+          </Pressable>
         </View>
 
         {/* Breakdown */}

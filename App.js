@@ -3,7 +3,7 @@ import { DarkTheme, NavigationContainer, createNavigationContainerRef } from '@r
 import * as Notifications from 'expo-notifications';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { View, ActivityIndicator } from 'react-native';
+import { View, ActivityIndicator, DeviceEventEmitter } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DashboardScreen from './screens/DashboardScreen';
@@ -91,6 +91,11 @@ export default function App() {
       }
     };
     check();
+  }, []);
+
+  useEffect(() => {
+    const sub = DeviceEventEmitter.addListener('RESET_APP', () => setStatus('onboarding'));
+    return () => sub.remove();
   }, []);
 
   useEffect(() => {

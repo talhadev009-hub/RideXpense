@@ -41,9 +41,9 @@ const CONTENT = {
   },
   about: {
     icon: 'info',
-    title: 'About RideExpense',
+    title: 'About RideXpense',
     subtitle: 'Local-first expense tracking with analytics and notification intelligence.',
-    body: 'RideExpense is structured to support notifications, exports, backups, and cloud sync later while keeping today’s experience fast and private on device.',
+    body: 'RideXpense is structured to support notifications, exports, backups, and cloud sync later while keeping today’s experience fast and private on device.',
     accent: C.primary,
   },
 };

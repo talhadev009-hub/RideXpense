@@ -58,7 +58,7 @@ const C = {
 
 const EXPORT_WIDTH = 1080;
 const EXPORT_BASE_HEIGHT = 1380;
-const REPORT_DIR_NAME = 'RideExpenseReports';
+const REPORT_DIR_NAME = 'RideXpenseReports';
 const REPORT_LAYOUT_VERSION = 'preview-aligned-bars-v8';
 
 function formatMonth(month, year) {
@@ -131,7 +131,7 @@ function hashString(value) {
 
 function getFileName(month, year, cacheKey = '') {
   const suffix = cacheKey ? `-${hashString(cacheKey)}` : '';
-  return `RideExpense-${formatMonthName(month, year)}-${year}-Report${suffix}.png`;
+  return `RideXpense-${formatMonthName(month, year)}-${year}-Report${suffix}.png`;
 }
 
 function getReportMeta(profile, preferences) {
@@ -491,7 +491,7 @@ function ReportImageSvg({ svgRef, report, profile, profileImage, reportPreferenc
       <Line x1={88} x2={992} y1={304} y2={304} stroke="#334155" strokeWidth={2} />
 
       <SvgText x={104} y={364} fill="#f8fafc" fontSize={42} fontWeight="900">
-        RideExpense Monthly Ledger
+        RideXpense Monthly Ledger
       </SvgText>
       <SvgText x={104} y={406} fill="#64748b" fontSize={22} fontWeight="700">
         Export Center Financial Statement
@@ -944,7 +944,7 @@ export default function ExportScreen({ navigation, route }) {
 
                 <View style={s.footerCard}>
                   <Text style={s.footerMonth}>Generated: {report.monthLabel}</Text>
-                  <Text style={s.footerTitle}>RideExpense Monthly Ledger</Text>
+                  <Text style={s.footerTitle}>RideXpense Monthly Ledger</Text>
                 </View>
 
                 <View style={s.actions}>

@@ -1,5 +1,5 @@
 import React, { useState, useContext } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Switch, Modal, Pressable, TextInput, Image, Alert, ActivityIndicator, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Switch, Modal, Pressable, TextInput, Image, Alert, ActivityIndicator, ScrollView, Platform, DeviceEventEmitter } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Feather, Ionicons } from '@expo/vector-icons';
@@ -66,7 +66,7 @@ export default function ProfileScreen({ navigation }) {
     await AsyncStorage.setItem('rt_dev_focus', String(val));
   };
 
-  const triggerPushNotification = async (title, body, data) => {
+  const triggerPushNotification = async (title, body, data, sound = null) => {
     const { status } = await Notifications.getPermissionsAsync();
     let finalStatus = status;
     
@@ -76,8 +76,53 @@ export default function ProfileScreen({ navigation }) {
     }
     
     if (finalStatus !== 'granted') {
-      Alert.alert('Permission Denied', 'Notifications are disabled for RideExpense.\nEnable them in device settings to receive reminders.');
+      Alert.alert('Permission Denied', 'Notifications are disabled for RideXpense.\nEnable them in device settings to receive reminders.');
       return false;
+    }
+
+    const soundFile = sound || 'default';
+    
+    let channelId = 'default';
+    if (soundFile === 'income_chime.wav') channelId = 'income';
+    else if (soundFile === 'expense_tap.wav') channelId = 'expense';
+    else if (soundFile === 'insight_bell.wav') channelId = 'insights';
+    else if (soundFile === 'report_success.wav' || soundFile === 'export_success.wav') channelId = 'reports';
+
+    const buildType = Constants.executionEnvironment === ExecutionEnvironment.StoreClient
+      ? 'Expo Go'
+      : __DEV__
+      ? 'Development Build'
+      : 'Production/Preview APK';
+
+    const knownSounds = ['income_chime.wav', 'expense_tap.wav', 'insight_bell.wav', 'report_success.wav', 'export_success.wav'];
+    const assetFound = knownSounds.includes(soundFile) || soundFile === 'default';
+
+    console.log('--- NOTIFICATION AUDIT ---');
+    console.log(`Notification Channel Used: ${channelId}`);
+    console.log(`Sound File Requested: ${soundFile}`);
+    console.log(`Sound Asset Found: ${assetFound ? 'YES' : 'NO'}`);
+    console.log(`Current Build Environment: ${buildType}`);
+    console.log('--------------------------');
+
+    if (buildType === 'Expo Go' && soundFile !== 'default') {
+      Alert.alert(
+        'Debug Warning',
+        'Expo Go does not support bundled custom notification sounds. Test using an APK build.'
+      );
+    }
+
+    if (Platform.OS === 'android') {
+      let channelSound = soundFile;
+      if (channelId === 'reports' && soundFile === 'export_success.wav') {
+        channelSound = 'export_success.wav';
+      } else if (channelId === 'reports') {
+        channelSound = 'report_success.wav';
+      }
+      await Notifications.setNotificationChannelAsync(channelId, {
+        name: channelId.charAt(0).toUpperCase() + channelId.slice(1) + ' Notifications',
+        importance: Notifications.AndroidImportance.HIGH,
+        sound: channelSound === 'default' ? 'default' : channelSound,
+      });
     }
 
     await Notifications.scheduleNotificationAsync({
@@ -85,6 +130,8 @@ export default function ProfileScreen({ navigation }) {
         title,
         body,
         data,
+        sound: soundFile,
+        ...((Platform.OS === 'android') ? { channelId } : {}),
       },
       trigger: null, // trigger immediately
     });
@@ -127,11 +174,8 @@ export default function ProfileScreen({ navigation }) {
 
       // 4. Small delay for UX smoothness
       setTimeout(() => {
-        // 5. Reset navigation stack
-        navigation.reset({
-          index: 0,
-          routes: [{ name: 'Welcome' }],
-        });
+        // 5. Emit event to App.js to set status to onboarding
+        DeviceEventEmitter.emit('RESET_APP');
       }, 300);
 
     } catch (e) {
@@ -268,7 +312,7 @@ export default function ProfileScreen({ navigation }) {
                     return;
                   }
                   const now = new Date();
-                  const title = 'RideExpense Test Notification';
+                  const title = 'RideXpense Test Notification';
                   const message = 'Push notifications are working correctly on this device.';
                   
                   const pushed = await triggerPushNotification(title, message, {
@@ -323,7 +367,7 @@ export default function ProfileScreen({ navigation }) {
                 <Text style={s.devBtnText}>Send Test Internal Notification</Text>
               </TouchableOpacity>
 
-              {/* Trigger Income Reminder */}
+              {/* Test Income Sound */}
               <TouchableOpacity
                 style={s.devBtn}
                 activeOpacity={0.8}
@@ -338,14 +382,14 @@ export default function ProfileScreen({ navigation }) {
                     { actionTarget: 'Add', actionParams: { presetType: 'income', source: 'push-reminder' } },
                     'income_chime.wav'
                   );
-                  if (pushed) Alert.alert('Triggered', 'Income reminder push sent.');
+                  if (pushed) Alert.alert('Triggered', 'Test Income Sound triggered.');
                 }}
               >
                 <Feather name="plus-circle" size={16} color={C.income} />
-                <Text style={s.devBtnText}>Trigger Income Reminder</Text>
+                <Text style={s.devBtnText}>Test Income Sound</Text>
               </TouchableOpacity>
 
-              {/* Trigger Expense Reminder */}
+              {/* Test Expense Sound */}
               <TouchableOpacity
                 style={s.devBtn}
                 activeOpacity={0.8}
@@ -360,14 +404,14 @@ export default function ProfileScreen({ navigation }) {
                     { actionTarget: 'Add', actionParams: { presetType: 'expense', source: 'push-reminder' } },
                     'expense_tap.wav'
                   );
-                  if (pushed) Alert.alert('Triggered', 'Expense reminder push sent.');
+                  if (pushed) Alert.alert('Triggered', 'Test Expense Sound triggered.');
                 }}
               >
                 <Feather name="minus-circle" size={16} color={C.expense} />
-                <Text style={s.devBtnText}>Trigger Expense Reminder</Text>
+                <Text style={s.devBtnText}>Test Expense Sound</Text>
               </TouchableOpacity>
 
-              {/* Trigger Monthly Insight */}
+              {/* Test Insight Sound */}
               <TouchableOpacity
                 style={s.devBtn}
                 activeOpacity={0.8}
@@ -382,14 +426,14 @@ export default function ProfileScreen({ navigation }) {
                     { actionTarget: 'Reports', actionParams: { source: 'monthly-reminder' } },
                     'insight_bell.wav'
                   );
-                  if (pushed) Alert.alert('Triggered', 'Monthly insight reminder push sent.');
+                  if (pushed) Alert.alert('Triggered', 'Test Insight Sound triggered.');
                 }}
               >
                 <Feather name="pie-chart" size={16} color={C.primaryDeep} />
-                <Text style={s.devBtnText}>Trigger Monthly Insight</Text>
+                <Text style={s.devBtnText}>Test Insight Sound</Text>
               </TouchableOpacity>
 
-              {/* Trigger Export Success */}
+              {/* Test Report Sound */}
               <TouchableOpacity
                 style={s.devBtn}
                 activeOpacity={0.8}
@@ -403,7 +447,7 @@ export default function ProfileScreen({ navigation }) {
                     'Report Generated Successfully',
                     'Your simulated report was successfully generated and shared.',
                     { actionTarget: 'ExportCenter' },
-                    'export_success.wav'
+                    'report_success.wav'
                   );
                   
                   await addSystemNotification({
@@ -420,11 +464,11 @@ export default function ProfileScreen({ navigation }) {
                     metadata: { type: 'test', typeOverride: 'export' },
                   });
                   
-                  if (pushed) Alert.alert('Triggered', 'Export success push and internal notification sent.');
+                  if (pushed) Alert.alert('Triggered', 'Test Report Sound triggered.');
                 }}
               >
                 <Feather name="check-circle" size={16} color={C.income} />
-                <Text style={s.devBtnText}>Trigger Export Success</Text>
+                <Text style={s.devBtnText}>Test Report Sound</Text>
               </TouchableOpacity>
 
               {/* Clear Notification History */}

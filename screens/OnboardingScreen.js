@@ -7,7 +7,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useProfile } from '../context/ProfileContext';
-
 const W = Dimensions.get('window').width;
 const H = Dimensions.get('window').height;
 
@@ -33,8 +32,8 @@ const APPS = [
 ];
 
 const VEHICLE_IMAGES = {
-  bike: { uri: 'https://img.icons8.com/fluency/96/motorcycle.png' },
-  car: { uri: 'https://img.icons8.com/fluency/96/car.png' },
+  bike: require('../assets/images/bike.png'),
+  car: require('../assets/images/car.png'),
 };
 
 // Progress dots — matches screenshot style (wide active dot)
@@ -60,7 +59,6 @@ export default function OnboardingScreen({ onDone }) {
   const [name, setName]       = useState('');
   const [vehicle, setVehicle] = useState('');
   const [rideApp, setRideApp] = useState('');
-  const [vehicleImageLoaded, setVehicleImageLoaded] = useState({ bike: false, car: false });
 
   const fadeAnim  = useRef(new Animated.Value(1)).current;
   const scaleAnim = useRef(new Animated.Value(0.8)).current;
@@ -225,32 +223,33 @@ export default function OnboardingScreen({ onDone }) {
         {/* ─── STEP 2 — Vehicle ─── */}
         {step === 2 && (
           <View style={s.page}>
+            {/* Progress top right */}
+            <View style={s.progressTopRight}>
+              <ProgressDots total={4} current={2} />
+            </View>
+
             <View style={s.stepContent}>
               <Text style={s.stepTitle}>What do you drive?</Text>
               <Text style={s.stepSub}>Select your primary vehicle type to configure your cockpit.</Text>
 
-              <View style={s.vehicleGrid} renderToHardwareTextureAndroid>
-                {/* Bike card */}
-                <TouchableOpacity
-                  style={[s.vehicleCard, { backgroundColor: C.surface }, vehicle === 'bike' && s.vehicleCardActive]}
-                  onPress={() => setVehicle('bike')}
-                  activeOpacity={0.85}
-                >
-                  <View style={s.vehicleImageWrap}>
-                    <Image
-                      source={VEHICLE_IMAGES.bike}
-                      style={s.vehicleImage}
-                      resizeMode="contain"
-                      onLoad={() => setVehicleImageLoaded(prev => ({ ...prev, bike: true }))}
-                    />
-                    {!vehicleImageLoaded.bike && (
-                      <ActivityIndicator color={C.primary} size="small" />
-                    )}
-                  </View>
-                  <Text style={[s.vehicleLabel, vehicle === 'bike' && s.vehicleLabelActive]}>
-                    Bike
-                  </Text>
-                </TouchableOpacity>
+                <View style={s.vehicleGrid} renderToHardwareTextureAndroid>
+                  {/* Bike card */}
+                  <TouchableOpacity
+                    style={[s.vehicleCard, { backgroundColor: C.surface }, vehicle === 'bike' && s.vehicleCardActive]}
+                    onPress={() => setVehicle('bike')}
+                    activeOpacity={0.85}
+                  >
+                    <View style={s.vehicleImageWrap}>
+                      <Image
+                        source={VEHICLE_IMAGES.bike}
+                        style={s.vehicleImage}
+                        resizeMode="contain"
+                      />
+                    </View>
+                    <Text style={[s.vehicleLabel, vehicle === 'bike' && s.vehicleLabelActive]}>
+                      Bike
+                    </Text>
+                  </TouchableOpacity>
 
                 {/* Car card */}
                 <TouchableOpacity
@@ -263,11 +262,7 @@ export default function OnboardingScreen({ onDone }) {
                       source={VEHICLE_IMAGES.car}
                       style={s.vehicleImage}
                       resizeMode="contain"
-                      onLoad={() => setVehicleImageLoaded(prev => ({ ...prev, car: true }))}
                     />
-                    {!vehicleImageLoaded.car && (
-                      <ActivityIndicator color={C.primary} size="small" />
-                    )}
                   </View>
                   <Text style={[s.vehicleLabel, vehicle === 'car' && s.vehicleLabelActive]}>
                     Car

@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "RideXpense",
-    "slug": "RideTracker2",
+    "slug": "ridexpense",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -25,7 +25,7 @@
         "backgroundColor": "#0f1117"
       },
       "edgeToEdgeEnabled": true,
-      "package": "com.talha_dev09.RideTracker2"
+      "package": "com.ridexpense.app"
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -41,15 +41,17 @@
             "./assets/sounds/income_chime.wav",
             "./assets/sounds/expense_tap.wav",
             "./assets/sounds/insight_bell.wav",
-            "./assets/sounds/export_success.wav"
+            "./assets/sounds/export_success.wav",
+            "./assets/sounds/report_success.wav"
           ]
         }
       ]
     ],
     "extra": {
       "eas": {
-        "projectId": "7b0ab333-b99a-4a6d-8d62-fd4da5231b4c"
+        "projectId": "a34321ce-a51d-4780-a495-93b9df8248cd"
       }
-    }
+    },
+    "owner": "talha_dev09"
   }
 }

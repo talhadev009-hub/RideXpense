@@ -149,16 +149,59 @@ function exceedsInsightThreshold(current, previous) {
 
 import { Platform } from 'react-native';
 
+export function getChannelForSound(soundFile) {
+  if (soundFile === 'income_chime.wav') return 'income';
+  if (soundFile === 'expense_tap.wav') return 'expense';
+  if (soundFile === 'insight_bell.wav') return 'insights';
+  if (soundFile === 'report_success.wav' || soundFile === 'export_success.wav') return 'reports';
+  return 'default';
+}
+
+export async function registerNotificationChannels() {
+  if (Platform.OS !== 'android') return;
+  
+  await Notifications.setNotificationChannelAsync('income', {
+    name: 'Income Reminders',
+    importance: Notifications.AndroidImportance.HIGH,
+    sound: 'income_chime.wav',
+  });
+  
+  await Notifications.setNotificationChannelAsync('expense', {
+    name: 'Expense Reminders',
+    importance: Notifications.AndroidImportance.HIGH,
+    sound: 'expense_tap.wav',
+  });
+  
+  await Notifications.setNotificationChannelAsync('insights', {
+    name: 'Monthly Insights',
+    importance: Notifications.AndroidImportance.HIGH,
+    sound: 'insight_bell.wav',
+  });
+  
+  await Notifications.setNotificationChannelAsync('reports', {
+    name: 'Reports & Exports',
+    importance: Notifications.AndroidImportance.HIGH,
+    sound: 'report_success.wav',
+  });
+}
+
 export async function triggerPushNotification(title, message, data = {}, sound = null) {
   try {
     const soundFile = sound || 'default';
-    console.log(`[DEBUG SOUND] Triggering immediate push notification: Title="${title}", Body="${message}", Sound="${soundFile}"`);
+    const channelId = getChannelForSound(soundFile);
+    console.log(`[DEBUG SOUND] Triggering immediate push notification: Title="${title}", Body="${message}", Sound="${soundFile}", Channel="${channelId}"`);
     
     if (Platform.OS === 'android') {
-      await Notifications.setNotificationChannelAsync('reminders', {
-        name: 'Daily Reminders',
+      let channelSound = soundFile;
+      if (channelId === 'reports' && soundFile === 'export_success.wav') {
+        channelSound = 'export_success.wav';
+      } else if (channelId === 'reports') {
+        channelSound = 'report_success.wav';
+      }
+      await Notifications.setNotificationChannelAsync(channelId, {
+        name: channelId.charAt(0).toUpperCase() + channelId.slice(1) + ' Notifications',
         importance: Notifications.AndroidImportance.HIGH,
-        sound: soundFile === 'default' ? 'default' : soundFile,
+        sound: channelSound === 'default' ? 'default' : channelSound,
       });
     }
 
@@ -168,7 +211,7 @@ export async function triggerPushNotification(title, message, data = {}, sound =
         body: message,
         data,
         sound: soundFile,
-        ...((Platform.OS === 'android') ? { channelId: 'reminders' } : {}),
+        ...((Platform.OS === 'android') ? { channelId } : {}),
       },
       trigger: null,
     });
@@ -189,11 +232,7 @@ export async function syncPushNotificationSchedules(entries, settings, runtime) 
     const nextRuntime = { ...(runtime || { lastIncomeMsgIdx: -1, lastExpenseMsgIdx: -1, lastInsightMsgIdx: -1 }) };
 
     if (Platform.OS === 'android') {
-      await Notifications.setNotificationChannelAsync('reminders', {
-        name: 'Daily Reminders',
-        importance: Notifications.AndroidImportance.HIGH,
-        sound: 'default', // fall back to default sound on Expo Go
-      });
+      await registerNotificationChannels();
     }
 
     for (let i = 0; i < 7; i++) {
@@ -221,7 +260,7 @@ export async function syncPushNotificationSchedules(entries, settings, runtime) 
               body: msg.message,
               sound: soundFile,
               data: { actionTarget: 'Add', actionParams: { presetType: 'income', source: 'push-reminder' } },
-              ...((Platform.OS === 'android') ? { channelId: 'reminders' } : {}),
+              ...((Platform.OS === 'android') ? { channelId: 'income' } : {}),
             },
             trigger: {
               type: Notifications.SchedulableTriggerInputTypes.DATE,
@@ -247,7 +286,7 @@ export async function syncPushNotificationSchedules(entries, settings, runtime) 
               body: msg.message,
               sound: soundFile,
               data: { actionTarget: 'Add', actionParams: { presetType: 'expense', source: 'push-reminder' } },
-              ...((Platform.OS === 'android') ? { channelId: 'reminders' } : {}),
+              ...((Platform.OS === 'android') ? { channelId: 'expense' } : {}),
             },
             trigger: {
               type: Notifications.SchedulableTriggerInputTypes.DATE,
@@ -275,7 +314,7 @@ export async function syncPushNotificationSchedules(entries, settings, runtime) 
           body: msg.message,
           sound: soundFile,
           data: { actionTarget: 'Reports', actionParams: { source: 'monthly-reminder' } },
-          ...((Platform.OS === 'android') ? { channelId: 'reminders' } : {}),
+          ...((Platform.OS === 'android') ? { channelId: 'insights' } : {}),
         },
         trigger: {
           type: Notifications.SchedulableTriggerInputTypes.DATE,

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity,
   ScrollView, StyleSheet, Animated, Keyboard,
@@ -10,6 +10,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import DatePickerModal from '../components/DatePickerModal';
 import { useProfile } from '../context/ProfileContext';
 import { useNotifications } from '../context/NotificationContext';
+import { useFocusEffect } from '@react-navigation/native';
 
 const C = {
   bg:             '#111319',
@@ -86,6 +87,14 @@ export default function AddEntryScreen({ navigation, route }) {
   const [toastMsg, setToastMsg] = useState('');
   const { profile } = useProfile();
   const { refreshNotifications } = useNotifications();
+
+  useFocusEffect(
+    useCallback(() => {
+      return () => {
+        setShowSuccess(false);
+      };
+    }, [])
+  );
 
   // Track real keyboard height dynamically
   useEffect(() => {
