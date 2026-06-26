@@ -229,7 +229,7 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
 
       setShowSuccess(true);
     } catch (e) {
-      console.log('Save error:', e);
+      console.error('Save error:', e);
     }
   };
 

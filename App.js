@@ -88,18 +88,15 @@ export default function App() {
             Image.prefetch(carAsset.uri),
             Image.prefetch(bikeAsset.uri)
           ]);
-        } catch (prefetchError) {
-          console.log('Error prefetching assets:', prefetchError);
-        }
+          // Silently fail asset prefetch
+        } catch {}
 
-        console.log('Profile found:', profile);
         if (profile !== null && profile !== undefined) {
           setStatus('main');
         } else {
           setStatus('onboarding');
         }
       } catch (e) {
-        console.log('Error reading profile:', e);
         setStatus('onboarding');
       }
     };

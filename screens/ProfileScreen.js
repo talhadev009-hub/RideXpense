@@ -98,12 +98,6 @@ export default function ProfileScreen({ navigation }) {
     const knownSounds = ['income_chime.wav', 'expense_tap.wav', 'insight_bell.wav', 'report_success.wav', 'export_success.wav'];
     const assetFound = knownSounds.includes(soundFile) || soundFile === 'default';
 
-    console.log('--- NOTIFICATION AUDIT ---');
-    console.log(`Notification Channel Used: ${channelId}`);
-    console.log(`Sound File Requested: ${soundFile}`);
-    console.log(`Sound Asset Found: ${assetFound ? 'YES' : 'NO'}`);
-    console.log(`Current Build Environment: ${buildType}`);
-    console.log('--------------------------');
 
     if (buildType === 'Expo Go' && soundFile !== 'default') {
       Alert.alert(
@@ -293,7 +287,7 @@ export default function ProfileScreen({ navigation }) {
         </View>
 
         {/* Developer Test Notifications */}
-        {devFocusEnabled && (
+        {__DEV__ && devFocusEnabled && (
           <>
             <Text style={s.sectionLabel}>DEVELOPER TOOLS</Text>
             <View style={s.sectionCard}>

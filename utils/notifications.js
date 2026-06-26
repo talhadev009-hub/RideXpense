@@ -189,7 +189,7 @@ export async function triggerPushNotification(title, message, data = {}, sound =
   try {
     const soundFile = sound || 'default';
     const channelId = getChannelForSound(soundFile);
-    console.log(`[DEBUG SOUND] Triggering immediate push notification: Title="${title}", Body="${message}", Sound="${soundFile}", Channel="${channelId}"`);
+
     
     if (Platform.OS === 'android') {
       let channelSound = soundFile;
@@ -252,7 +252,7 @@ export async function syncPushNotificationSchedules(entries, settings, runtime) 
           nextRuntime.lastIncomeMsgIdx = index;
           const soundFile = 'income_chime.wav';
           
-          console.log(`[DEBUG SOUND] Scheduling Daily Income Reminder for ${incomeTime.toLocaleString()} using sound "${soundFile}"`);
+
           
           await Notifications.scheduleNotificationAsync({
             content: {
@@ -278,7 +278,7 @@ export async function syncPushNotificationSchedules(entries, settings, runtime) 
           nextRuntime.lastExpenseMsgIdx = index;
           const soundFile = 'expense_tap.wav';
 
-          console.log(`[DEBUG SOUND] Scheduling Daily Expense Reminder for ${expenseTime.toLocaleString()} using sound "${soundFile}"`);
+
 
           await Notifications.scheduleNotificationAsync({
             content: {
@@ -306,7 +306,7 @@ export async function syncPushNotificationSchedules(entries, settings, runtime) 
       nextRuntime.lastInsightMsgIdx = index;
       const soundFile = 'insight_bell.wav';
 
-      console.log(`[DEBUG SOUND] Scheduling Monthly Insight Reminder for ${insightTime.toLocaleString()} using sound "${soundFile}"`);
+
 
       await Notifications.scheduleNotificationAsync({
         content: {
