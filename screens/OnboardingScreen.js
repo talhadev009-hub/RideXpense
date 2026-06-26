@@ -373,17 +373,6 @@ export default function OnboardingScreen({ onDone }) {
                 <Text style={s.primaryBtnTxt}>Go to Dashboard</Text>
                 <Feather name="arrow-right" size={18} color="#0d0096" />
               </TouchableOpacity>
-              <TouchableOpacity
-                onPress={async () => {
-                  await AsyncStorage.removeItem('rt_profile');
-                  Alert.alert('Reset', 'Profile cleared. Restart the app to see onboarding again.');
-                }}
-                style={{ marginTop: 12, padding: 8 }}
-              >
-                <Text style={{ color: '#4b5563', fontSize: 12, textAlign: 'center' }}>
-                  [DEV] Reset Onboarding
-                </Text>
-              </TouchableOpacity>
             </View>
           </View>
         )}

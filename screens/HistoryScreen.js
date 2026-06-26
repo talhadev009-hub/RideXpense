@@ -1,9 +1,9 @@
 import React, { useState, useCallback, useContext, useEffect, useRef } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity,
-  StyleSheet, Modal, Pressable, Animated
+  StyleSheet, Modal, Pressable, Animated, FlatList
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect, useRoute } from '@react-navigation/native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -71,6 +71,7 @@ function smartDate(dateStr, entryId) {
 }
 
 export default function HistoryScreen({ navigation }) {
+  const insets = useSafeAreaInsets();
   const now = new Date();
   const route = useRoute();
   const { selectedMonth, selectedYear, setMonth, setYear } = useContext(MonthContext);
@@ -210,7 +211,7 @@ export default function HistoryScreen({ navigation }) {
   const inc    = sumT(cur,'income');
   const exp    = sumT(cur,'expense');
   return (
-    <SafeAreaView style={{ flex:1, backgroundColor:C.bg }}>
+    <View style={{ flex:1, backgroundColor:C.bg, paddingTop: insets.top }}>
       <Animated.View style={[s.toast, { opacity: toastOpacity }]} pointerEvents="none">
         <Ionicons name="checkmark-circle" size={16} color="#4de082" />
         <Text style={s.toastTxt}>{toastMsg}</Text>
@@ -218,88 +219,90 @@ export default function HistoryScreen({ navigation }) {
 
       <ProfileHeader />
 
-      <ScrollView
+      <FlatList
+        data={sorted}
+        keyExtractor={item => String(item.id)}
         contentContainerStyle={{ paddingHorizontal:16, paddingBottom:80 }}
         showsVerticalScrollIndicator={false}
-      >
-        {/* Month navigation â€” tap label opens picker */}
-        <View style={s.monthRow}>
-          <TouchableOpacity onPress={() => changeMonth(-1)} style={s.monthArrowBtn} hitSlop={10}>
-            <Ionicons name="chevron-back" size={20} color={C.textMuted} />
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => setShowMonthModal(true)}>
-            <Text style={s.monthLabel}>{mLabel(localYear, localMonth)}</Text>
-          </TouchableOpacity>
-          <TouchableOpacity 
-            onPress={() => changeMonth(1)} 
-            style={s.monthArrowBtn} 
-            disabled={localYear === now.getFullYear() && localMonth === now.getMonth()}
-            hitSlop={10}
-          >
-            <Ionicons 
-              name="chevron-forward" 
-              size={20} 
-              color={localYear === now.getFullYear() && localMonth === now.getMonth() ? '#464554' : C.textMuted} 
-            />
-          </TouchableOpacity>
-        </View>
-
-        {/* Summary cards */}
-        <View style={s.summaryRow}>
-          <View style={s.summaryCard}>
-            <Text style={s.summaryLabel}>INCOME</Text>
-            <View style={{ flexDirection:'row', alignItems:'baseline', gap:2, marginTop:8 }}>
-              <Text style={[s.summaryCurrency, { color:C.tertiary }]}>Rs </Text>
-              <Text style={[s.summaryVal, { color:C.tertiary }]}>{Math.round(inc).toLocaleString('en')}</Text>
+        initialNumToRender={10}
+        windowSize={5}
+        removeClippedSubviews={true}
+        ListHeaderComponent={
+          <>
+            {/* Month navigation */}
+            <View style={s.monthRow}>
+              <TouchableOpacity onPress={() => changeMonth(-1)} style={s.monthArrowBtn} hitSlop={10}>
+                <Ionicons name="chevron-back" size={20} color={C.textMuted} />
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => setShowMonthModal(true)}>
+                <Text style={s.monthLabel}>{mLabel(localYear, localMonth)}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity 
+                onPress={() => changeMonth(1)} 
+                style={s.monthArrowBtn} 
+                disabled={localYear === now.getFullYear() && localMonth === now.getMonth()}
+                hitSlop={10}
+              >
+                <Ionicons 
+                  name="chevron-forward" 
+                  size={20} 
+                  color={localYear === now.getFullYear() && localMonth === now.getMonth() ? '#464554' : C.textMuted} 
+                />
+              </TouchableOpacity>
             </View>
-          </View>
-          <View style={s.summaryCard}>
-            <Text style={s.summaryLabel}>EXPENSE</Text>
-            <View style={{ flexDirection:'row', alignItems:'baseline', gap:2, marginTop:8 }}>
-              <Text style={[s.summaryCurrency, { color:C.error }]}>-Rs </Text>
-              <Text style={[s.summaryVal, { color:C.error }]}>{Math.round(exp).toLocaleString('en')}</Text>
-            </View>
-          </View>
-        </View>
 
-        {/* Entries list */}
-        <View style={s.listWrap}>
-          {sorted.length ? sorted.map(e => {
-            const isInc = e.type==='income';
-            return (
-              <View key={e.id} style={s.entryCard}>
-                {/* Icon â€” same style as Dashboard */}
-                <View style={[s.iconWrap, { backgroundColor: isInc ? '#0267b840' : '#93000a40' }]}>
-                  <MaterialCommunityIcons
-                    name={CAT_ICONS[e.category] || 'dots-horizontal'}
-                    size={22}
-                    color={isInc ? C.tertiary : C.error}
-                  />
-                </View>
-                {/* Text */}
-                <View style={{ flex:1 }}>
-                  <Text style={s.entryTitle}>{e.note || e.category}</Text>
-                  <Text style={s.entrySub}>{smartDate(e.date, e.id)}</Text>
-                </View>
-                {/* Amount + delete */}
-                <View style={{ alignItems:'flex-end', gap:6 }}>
-                  <Text style={[s.entryAmt, { color: isInc ? C.tertiary : C.error }]}>
-                    {isInc ? '' : '-'}Rs {Math.round(e.amount).toLocaleString('en')}
-                  </Text>
-                  <TouchableOpacity onPress={() => del(e.id)} hitSlop={8}>
-                    <Ionicons name="close" size={16} color={C.textDim} />
-                  </TouchableOpacity>
+            {/* Summary cards */}
+            <View style={s.summaryRow}>
+              <View style={s.summaryCard}>
+                <Text style={s.summaryLabel}>INCOME</Text>
+                <View style={{ flexDirection:'row', alignItems:'baseline', gap:2, marginTop:8 }}>
+                  <Text style={[s.summaryCurrency, { color:C.tertiary }]}>Rs </Text>
+                  <Text style={[s.summaryVal, { color:C.tertiary }]}>{Math.round(inc).toLocaleString('en')}</Text>
                 </View>
               </View>
-            );
-          }) : (
-            <View style={s.emptyWrap}>
-              <MaterialCommunityIcons name="clipboard-text-outline" size={40} color={C.textDim} />
-              <Text style={s.emptyText}>No entries this month</Text>
+              <View style={s.summaryCard}>
+                <Text style={s.summaryLabel}>EXPENSE</Text>
+                <View style={{ flexDirection:'row', alignItems:'baseline', gap:2, marginTop:8 }}>
+                  <Text style={[s.summaryCurrency, { color:C.error }]}>-Rs </Text>
+                  <Text style={[s.summaryVal, { color:C.error }]}>{Math.round(exp).toLocaleString('en')}</Text>
+                </View>
+              </View>
             </View>
-          )}
-        </View>
-      </ScrollView>
+          </>
+        }
+        ListEmptyComponent={
+          <View style={s.emptyWrap}>
+            <MaterialCommunityIcons name="clipboard-text-outline" size={40} color={C.textDim} />
+            <Text style={s.emptyText}>No entries this month</Text>
+          </View>
+        }
+        renderItem={({ item: e }) => {
+          const isInc = e.type==='income';
+          return (
+            <View style={s.entryCard}>
+              <View style={[s.iconWrap, { backgroundColor: isInc ? '#0267b840' : '#93000a40' }]}>
+                <MaterialCommunityIcons
+                  name={CAT_ICONS[e.category] || 'dots-horizontal'}
+                  size={22}
+                  color={isInc ? C.tertiary : C.error}
+                />
+              </View>
+              <View style={{ flex:1 }}>
+                <Text style={s.entryTitle}>{e.note || e.category}</Text>
+                <Text style={s.entrySub}>{smartDate(e.date, e.id)}</Text>
+              </View>
+              <View style={{ alignItems:'flex-end', gap:6 }}>
+                <Text style={[s.entryAmt, { color: isInc ? C.tertiary : C.error }]}>
+                  {isInc ? '' : '-'}Rs {Math.round(e.amount).toLocaleString('en')}
+                </Text>
+                <TouchableOpacity onPress={() => del(e.id)} hitSlop={8}>
+                  <Ionicons name="close" size={16} color={C.textDim} />
+                </TouchableOpacity>
+              </View>
+            </View>
+          );
+        }}
+      />
 
       {/* Month Picker Modal */}
       <MonthYearPickerModal
@@ -326,7 +329,7 @@ export default function HistoryScreen({ navigation }) {
         </Pressable>
       </Modal>
 
-    </SafeAreaView>
+    </View>
   );
 }
 

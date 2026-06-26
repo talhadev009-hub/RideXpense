@@ -1,9 +1,9 @@
-import React, { useState, useCallback, useRef, useContext } from 'react';
+import React, { useState, useCallback, useRef, useContext, useMemo } from 'react';
 import {
   View, Text, ScrollView, StyleSheet, TouchableOpacity,
   Dimensions, Modal, TextInput, Animated, Pressable, PanResponder
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
 import Svg, { Circle, G } from 'react-native-svg';
@@ -146,6 +146,7 @@ function DonutChart({ data, total, label, totalLabel, size = 130, onPressCenter 
 }
 
 export default function DashboardScreen({ navigation }) {
+  const insets = useSafeAreaInsets();
   const now = new Date();
   const { selectedMonth, selectedYear, setMonth, setYear } = useContext(MonthContext);
   const { profile } = useProfile();
@@ -214,68 +215,79 @@ export default function DashboardScreen({ navigation }) {
     setMonth(nm); setYear(ny);
   };
 
-  const currentMonthEntries = getMonthlyEntries(entries, selectedMonth, selectedYear);
-  const curTotals = calculateTotals(currentMonthEntries);
+  const { currentMonthEntries, prevMonthEntries, curTotals, prevTotals } = useMemo(() => {
+    const cur = getMonthlyEntries(entries, selectedMonth, selectedYear);
+    const cTotals = calculateTotals(cur);
+    
+    let pm = selectedMonth - 1, py = selectedYear;
+    if (pm < 0) { pm = 11; py--; }
+    const prv = getMonthlyEntries(entries, pm, py);
+    const pTotals = calculateTotals(prv);
+    
+    return { currentMonthEntries: cur, prevMonthEntries: prv, curTotals: cTotals, prevTotals: pTotals };
+  }, [entries, selectedMonth, selectedYear]);
+
   const inc = curTotals.income;
   const exp = curTotals.expense;
   const net = curTotals.savings;
   const rate = inc > 0 ? Math.round(net / inc * 100) : 0;
 
-  let pm = selectedMonth - 1, py = selectedYear;
-  if (pm < 0) { pm = 11; py--; }
-  const prev = getMonthlyEntries(entries, pm, py);
-  const prevTotals = calculateTotals(prev);
-  const pInc = prevTotals.income, pExp = prevTotals.expense;
-  const diff = (c, p) => {
-    if (!p) return null;
-    const d = c - p, pct = Math.round(Math.abs(d) / p * 100);
-    return { up: d >= 0, pct };
-  };
-  const dInc = diff(inc, pInc);
-  const dExp = diff(exp, pExp);
-  const dNet = diff(net, pInc - pExp);
+  const { dInc, dExp, dNet } = useMemo(() => {
+    const diff = (c, p) => {
+      if (!p) return null;
+      const d = c - p, pct = Math.round(Math.abs(d) / p * 100);
+      return { up: d >= 0, pct };
+    };
+    return {
+      dInc: diff(inc, prevTotals.income),
+      dExp: diff(exp, prevTotals.expense),
+      dNet: diff(net, prevTotals.income - prevTotals.expense)
+    };
+  }, [inc, exp, net, prevTotals]);
 
   const today = new Date().toISOString().split('T')[0];
   const td = currentMonthEntries.filter(e => e.date === today);
   const tI = calculateTotals(td).income;
 
-  const getBreakdown = (type) => currentMonthEntries
-    .filter(e => e.type === type)
-    .reduce((totals, e) => {
-      totals[e.category] = (totals[e.category] || 0) + e.amount;
-      return totals;
-    }, {});
+  const { expensePieData, incomePieData, totalExpense, totalIncomeBreakdown } = useMemo(() => {
+    const getBreakdown = (type) => currentMonthEntries
+      .filter(e => e.type === type)
+      .reduce((totals, e) => {
+        totals[e.category] = (totals[e.category] || 0) + e.amount;
+        return totals;
+      }, {});
 
-  const processPieData = (cats) => {
-    const sortedCats = Object.entries(cats)
-      .map(([name, value]) => ({ name, value }))
-      .sort((a, b) => b.value - a.value);
+    const processPieData = (cats) => {
+      const sortedCats = Object.entries(cats)
+        .map(([name, value]) => ({ name, value }))
+        .sort((a, b) => b.value - a.value);
 
-    const topCategories = sortedCats.slice(0, 3);
-    const remaining = sortedCats.slice(3);
+      const topCategories = sortedCats.slice(0, 3);
+      const remaining = sortedCats.slice(3);
 
-    let finalData = [...topCategories];
+      let finalData = [...topCategories];
+      if (remaining.length > 0) {
+        const miscTotal = remaining.reduce((sum, item) => sum + item.value, 0);
+        finalData.push({ name: 'Misc.', value: miscTotal });
+      }
 
-    if (remaining.length > 0) {
-      const miscTotal = remaining.reduce((sum, item) => sum + item.value, 0);
-      finalData.push({ name: 'Misc.', value: miscTotal });
-    }
+      return finalData.map(item => ({
+        name: (item.name === 'Other' || item.name === 'Misc.') ? 'MISC.' : item.name,
+        population: item.value,
+        color: COLORS[item.name] || '#908fa0'
+      }));
+    };
 
-    return finalData.map(item => ({
-      name: (item.name === 'Other' || item.name === 'Misc.') ? 'MISC.' : item.name,
-      population: item.value,
-      color: COLORS[item.name] || '#908fa0'
-    }));
-  };
+    const expCats = getBreakdown('expense');
+    const incCats = getBreakdown('income');
 
-  const expCats = getBreakdown('expense');
-  const incCats = getBreakdown('income');
-
-  const expensePieData = processPieData(expCats);
-  const incomePieData = processPieData(incCats);
-
-  const totalExpense = Object.values(expCats).reduce((a, b) => a + b, 0);
-  const totalIncomeBreakdown = Object.values(incCats).reduce((a, b) => a + b, 0);
+    return {
+      expensePieData: processPieData(expCats),
+      incomePieData: processPieData(incCats),
+      totalExpense: Object.values(expCats).reduce((a, b) => a + b, 0),
+      totalIncomeBreakdown: Object.values(incCats).reduce((a, b) => a + b, 0)
+    };
+  }, [currentMonthEntries]);
 
   const renderChart = (type, data, total) => (
     <View style={{ width: cw, alignItems: 'center' }}>
@@ -372,7 +384,7 @@ export default function DashboardScreen({ navigation }) {
   });
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
+    <View style={{ flex: 1, backgroundColor: C.bg, paddingTop: insets.top }}>
 
       {/* Toast */}
       <Animated.View style={[s.toast, { opacity: toastOpacity }]} pointerEvents="none">
@@ -459,25 +471,25 @@ export default function DashboardScreen({ navigation }) {
             </View>
             <DiffBadge d={dExp} positiveIsGood={false} />
           </Pressable>
-          <Pressable delayPressIn={75} style={({ pressed }) => [s.card, pressed && { backgroundColor: net >= 0 ? 'rgba(74, 222, 128, 0.15)' : 'rgba(244, 63, 94, 0.15)' }]}>
+          <Pressable delayPressIn={75} style={({ pressed }) => [s.card, pressed && { backgroundColor: net > 0 ? 'rgba(74, 222, 128, 0.15)' : (net < 0 ? 'rgba(244, 63, 94, 0.15)' : 'rgba(192, 193, 255, 0.15)') }]}>
             <View style={[s.cardIconWrap, { backgroundColor: 'rgba(56, 189, 248, 0.1)' }]}>
               <MaterialCommunityIcons name="piggy-bank" size={16} color="#38bdf8" />
             </View>
             <Text style={s.cardLabel}>NET SAVINGS</Text>
             <View style={s.valRow}>
-              <Text style={[s.valCurrency, { color: C.secondary }]}>Rs </Text>
-              <Text style={[s.valNum, { color: C.secondary }]}>{Math.round(net).toLocaleString('en')}</Text>
+              <Text style={[s.valCurrency, { color: (inc === exp && inc > 0) ? C.primary : C.secondary }]}>Rs </Text>
+              <Text style={[s.valNum, { color: (inc === exp && inc > 0) ? C.primary : C.secondary }]}>{Math.round(net).toLocaleString('en')}</Text>
             </View>
             <DiffBadge d={dNet} positiveIsGood={true} />
           </Pressable>
-          <Pressable delayPressIn={75} style={({ pressed }) => [s.card, pressed && { backgroundColor: rate >= 0 ? 'rgba(74, 222, 128, 0.15)' : 'rgba(244, 63, 94, 0.15)' }]}>
+          <Pressable delayPressIn={75} style={({ pressed }) => [s.card, pressed && { backgroundColor: rate > 0 ? 'rgba(74, 222, 128, 0.15)' : (rate < 0 ? 'rgba(244, 63, 94, 0.15)' : 'rgba(192, 193, 255, 0.15)') }]}>
             <View style={[s.cardIconWrap, { backgroundColor: 'rgba(192, 193, 255, 0.1)' }]}>
               <MaterialCommunityIcons name="chart-line" size={16} color="#c0c1ff" />
             </View>
             <Text style={s.cardLabel}>SAVINGS RATE</Text>
             <View style={s.valRow}>
-              <Text style={[s.valNum, { color: C.amber }]}>{rate}</Text>
-              <Text style={[s.valCurrency, { color: C.amber }]}> %</Text>
+              <Text style={[s.valNum, { color: (inc === exp && inc > 0) ? C.primary : C.amber }]}>{rate}</Text>
+              <Text style={[s.valCurrency, { color: (inc === exp && inc > 0) ? C.primary : C.amber }]}> %</Text>
             </View>
           </Pressable>
         </View>
@@ -572,7 +584,7 @@ export default function DashboardScreen({ navigation }) {
         }}
       />
 
-    </SafeAreaView>
+    </View>
   );
 }
 

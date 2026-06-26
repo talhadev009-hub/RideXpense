@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, ScrollView, StyleSheet, TouchableOpacity, Animated, Dimensions, Easing, AccessibilityInfo } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
 import Svg, { Path, Circle, Line, Text as SvgText, Rect } from 'react-native-svg';
@@ -718,6 +718,7 @@ const InsightRow = React.memo(function InsightRow({ icon, iconColor, iconBg, tex
 });
 
 export default function ReportsScreen({ route, navigation }) {
+  const insets = useSafeAreaInsets();
   const now = new Date();
   const curM = now.getMonth();
   const curY = now.getFullYear();
@@ -1030,13 +1031,14 @@ export default function ReportsScreen({ route, navigation }) {
 
   const highlightedMonthKey = null;
   const comparisonMonthKey = null;
+
   const showAnalyticsSkeleton = entriesLoading && !hasLoadedOnce;
   const showPeriodSkeleton = transitionPhase === 'skeleton';
   const chartAnimationKey = `${filter}-${chartAnimationTick}`;
   const categoryAnimationKey = `${filter}-${catType}-${activeCat}-${chartAnimationTick}`;
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
+    <View style={{ flex: 1, backgroundColor: C.bg, paddingTop: insets.top }}>
       <ProfileHeader />
       <ScrollView
         ref={scrollViewRef}
@@ -1216,7 +1218,7 @@ export default function ReportsScreen({ route, navigation }) {
           </Animated.View>
         )}
       </ScrollView>
-    </SafeAreaView>
+    </View>
   );
 }
 

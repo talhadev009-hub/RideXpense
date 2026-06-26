@@ -5,7 +5,7 @@ import {
   Platform, KeyboardAvoidingView
 } from 'react-native';
 import { Ionicons, Feather, MaterialCommunityIcons } from '@expo/vector-icons';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DatePickerModal from '../components/DatePickerModal';
 import { useProfile } from '../context/ProfileContext';
@@ -68,6 +68,7 @@ function formatDateDisplay(d) {
 }
 
 export default function AddEntryScreen({ navigation, route }) {
+  const insets = useSafeAreaInsets();
   const [type, setType]             = useState('expense');
   const [amount, setAmount]         = useState('');
   const [amountError, setAmountError] = useState(false);
@@ -235,7 +236,7 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
   const cats     = type === 'income' ? CATS_INC : (vehicle === 'bike' ? CATS_BIKE : CATS_CAR);
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
+    <View style={{ flex: 1, backgroundColor: C.bg, paddingTop: insets.top }}>
 
       {/* Toast */}
       <Animated.View style={[s.toast, { opacity: toastOpacity }]} pointerEvents="none">
@@ -406,7 +407,7 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
         )}
 
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </View>
   );
 }
 

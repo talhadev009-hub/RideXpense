@@ -1,6 +1,6 @@
 import React, { useState, useContext } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Switch, Modal, Pressable, TextInput, Image, Alert, ActivityIndicator, ScrollView, Platform, DeviceEventEmitter } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Feather, Ionicons } from '@expo/vector-icons';
 import * as Notifications from 'expo-notifications';
@@ -23,6 +23,7 @@ const C = {
 };
 
 export default function ProfileScreen({ navigation }) {
+  const insets = useSafeAreaInsets();
   const { profile, updateName, pickImage, profileImage, setProfile, setProfileImage, updateReportPreferences } = useProfile();
   const { notificationsEnabled, toggleNotifications, resetNotificationState, addSystemNotification, refreshNotifications, clearAllNotifications, lastReceivedAt } = useNotifications();
   const { setMonth, setYear } = useContext(MonthContext);
@@ -188,7 +189,7 @@ export default function ProfileScreen({ navigation }) {
   const initials = profile?.name ? profile.name.charAt(0).toUpperCase() : 'D';
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
+    <View style={{ flex: 1, backgroundColor: C.bg, paddingTop: insets.top }}>
       <View style={s.header}>
         <Text style={s.headerTitle}>Settings</Text>
       </View>
@@ -562,7 +563,7 @@ export default function ProfileScreen({ navigation }) {
         </Pressable>
       </Modal>
 
-    </SafeAreaView>
+    </View>
   );
 }
 

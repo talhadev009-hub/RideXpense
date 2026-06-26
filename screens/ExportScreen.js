@@ -12,6 +12,7 @@ import {
   Pressable,
   TouchableHighlight,
   PanResponder,
+  InteractionManager,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -644,20 +645,23 @@ export default function ExportScreen({ navigation, route }) {
     }
     if (loadingTimer.current) clearTimeout(loadingTimer.current);
 
-    AsyncStorage.getItem('rt_entries')
-      .then((stored) => {
-        if (!active) return;
-        setEntries(stored ? JSON.parse(stored) : []);
-      })
-      .catch(() => {
-        if (!active) return;
-        setEntries([]);
-      })
-      .finally(() => {
-        if (!active) return;
-        hasLoadedEntries.current = true;
-        setIsLoading(false);
-      });
+    InteractionManager.runAfterInteractions(() => {
+      if (!active) return;
+      AsyncStorage.getItem('rt_entries')
+        .then((stored) => {
+          if (!active) return;
+          setEntries(stored ? JSON.parse(stored) : []);
+        })
+        .catch(() => {
+          if (!active) return;
+          setEntries([]);
+        })
+        .finally(() => {
+          if (!active) return;
+          hasLoadedEntries.current = true;
+          setIsLoading(false);
+        });
+    });
 
     return () => {
       active = false;

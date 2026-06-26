@@ -10,7 +10,7 @@ import {
   ActivityIndicator,
   Modal,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 import { useNotifications } from '../context/NotificationContext';
 import {
@@ -139,6 +139,7 @@ function EmptyState() {
 }
 
 export default function NotificationsScreen({ navigation }) {
+  const insets = useSafeAreaInsets();
   const {
     notifications,
     hydrated,
@@ -249,7 +250,7 @@ export default function NotificationsScreen({ navigation }) {
   const keyExtractor = useCallback((item) => String(item.id), []);
 
   return (
-    <SafeAreaView style={s.safeArea}>
+    <View style={[s.safeArea, { paddingTop: insets.top }]}>
       <View style={s.header}>
         <TouchableOpacity onPress={() => navigation.goBack()} style={s.headerIconBtn} hitSlop={10}>
           <Feather name="arrow-left" size={22} color={C.textPrimary} />
@@ -290,10 +291,10 @@ export default function NotificationsScreen({ navigation }) {
           stickySectionHeadersEnabled={false}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={sections.length ? s.listContent : s.emptyContent}
-          removeClippedSubviews={false}
-          initialNumToRender={8}
-          maxToRenderPerBatch={8}
-          windowSize={7}
+          removeClippedSubviews={true}
+          initialNumToRender={10}
+          maxToRenderPerBatch={10}
+          windowSize={5}
         />
       ) : (
         <View style={s.loadingWrap}>
@@ -329,7 +330,7 @@ export default function NotificationsScreen({ navigation }) {
           </Pressable>
         </Pressable>
       </Modal>
-    </SafeAreaView>
+    </View>
   );
 }
 

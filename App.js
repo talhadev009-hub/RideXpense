@@ -3,7 +3,7 @@ import { DarkTheme, NavigationContainer, createNavigationContainerRef } from '@r
 import * as Notifications from 'expo-notifications';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { View, ActivityIndicator, DeviceEventEmitter } from 'react-native';
+import { View, ActivityIndicator, DeviceEventEmitter, Image } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DashboardScreen from './screens/DashboardScreen';
@@ -79,6 +79,19 @@ export default function App() {
     const check = async () => {
       try {
         const profile = await AsyncStorage.getItem('rt_profile');
+        
+        // Prefetch heavy local assets so they don't stutter on first render
+        try {
+          const carAsset = Image.resolveAssetSource(require('./assets/images/car.png'));
+          const bikeAsset = Image.resolveAssetSource(require('./assets/images/bike.png'));
+          await Promise.all([
+            Image.prefetch(carAsset.uri),
+            Image.prefetch(bikeAsset.uri)
+          ]);
+        } catch (prefetchError) {
+          console.log('Error prefetching assets:', prefetchError);
+        }
+
         console.log('Profile found:', profile);
         if (profile !== null && profile !== undefined) {
           setStatus('main');
