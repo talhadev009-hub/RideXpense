@@ -59,6 +59,7 @@ export default function OnboardingScreen({ onDone }) {
   const [name, setName]       = useState('');
   const [vehicle, setVehicle] = useState('');
   const [rideApp, setRideApp] = useState('');
+  const [platformName, setPlatformName] = useState('');
 
   const fadeAnim  = useRef(new Animated.Value(1)).current;
   const scaleAnim = useRef(new Animated.Value(0.8)).current;
@@ -89,12 +90,17 @@ export default function OnboardingScreen({ onDone }) {
   };
 
   const finish = async () => {
+    let finalRideApp = rideApp;
+    if (rideApp === 'Other') {
+      finalRideApp = platformName.trim() ? platformName.trim() : '';
+    }
+
     await AsyncStorage.setItem('rt_profile', JSON.stringify({
       name,
       vehicle,
-      rideApp,
+      rideApp: finalRideApp,
     }));
-    setProfile({ name, vehicle, rideApp });
+    setProfile({ name, vehicle, rideApp: finalRideApp });
     fadeTransition(4);
   };
 
@@ -322,6 +328,22 @@ export default function OnboardingScreen({ onDone }) {
                   );
                 })}
               </View>
+
+              {rideApp === 'Other' && (
+                <View style={{ marginTop: 24 }}>
+                  <Text style={s.fieldLabel}>PLATFORM NAME (OPTIONAL)</Text>
+                  <View style={s.inputWrap}>
+                    <TextInput
+                      style={s.input}
+                      value={platformName}
+                      onChangeText={setPlatformName}
+                      placeholder="Enter your platform name"
+                      placeholderTextColor={C.textDim}
+                    />
+                    <View style={s.inputUnderline} />
+                  </View>
+                </View>
+              )}
             </View>
 
             <View style={[s.bottomArea, { backgroundColor: `${C.bg}cc` }]}>
@@ -361,7 +383,7 @@ export default function OnboardingScreen({ onDone }) {
                 </View>
                 <View style={[s.summaryRow, { borderBottomWidth: 0 }]}>
                   <Text style={s.summaryLabel}>App</Text>
-                  <Text style={s.summaryVal}>{rideApp}</Text>
+                  <Text style={s.summaryVal}>{rideApp === 'Other' ? (platformName.trim() || 'None') : rideApp}</Text>
                 </View>
               </View>
 

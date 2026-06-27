@@ -13,7 +13,7 @@ export const NOTIFICATION_STORAGE_KEYS = {
 import * as Notifications from 'expo-notifications';
 
 export const NOTIFICATION_TIMING = {
-  insightDelayMs: 35 * 1000,
+  insightDelayMs: 60 * 60 * 1000,
 };
 
 export const INCOME_MESSAGES = [
@@ -405,6 +405,40 @@ function buildInsightNotifications(entries, now) {
   const previousMonthName = getMonthName(previous.year, previous.month);
   const candidates = [];
 
+  const uniqueDays = new Set(entries.filter(e => typeof e?.date === 'string').map(e => e.date.substring(0, 10)));
+  if (uniqueDays.size >= 7) {
+    candidates.push({
+      priority: 200,
+      id: `milestone-7-days`,
+      type: NOTIFICATION_TYPE.insight,
+      subtype: 'milestone-7-days',
+      title: '7 Days Tracked!',
+      message: 'You have tracked records for 7 days. Consistency is key!',
+      createdAt: now.toISOString(),
+      actionTarget: 'History',
+      actionParams: {},
+      ctaLabel: 'View History',
+      metadata: { milestone: '7-days' },
+    });
+  }
+
+  const hasPreviousData = previousEntries.length > 0;
+  if (hasPreviousData && currentEntries.length > 0) {
+    candidates.push({
+      priority: 190,
+      id: `milestone-first-month-${previousMonthKey}`,
+      type: NOTIFICATION_TYPE.insight,
+      subtype: 'milestone-first-month',
+      title: 'First Month Completed!',
+      message: `You successfully tracked records in ${previousMonthName}. Check out your reports!`,
+      createdAt: now.toISOString(),
+      actionTarget: 'Reports',
+      actionParams: {},
+      ctaLabel: 'View Reports',
+      metadata: { milestone: 'first-month' },
+    });
+  }
+
   if (previousFuel >= 200 && currentFuel > previousFuel && exceedsInsightThreshold(currentFuel, previousFuel)) {
     const percent = getPercentChange(currentFuel, previousFuel);
     candidates.push({
@@ -730,7 +764,32 @@ export function generateNotifications({
   ).length;
 
   const pushIfNew = (notification, { limitInsights = false } = {}) => {
-    if (!notification?.id || notificationsById.has(notification.id)) return;
+    if (!notification?.id) return;
+    
+    if (notificationsById.has(notification.id)) {
+      const existingRecord = notificationsById.get(notification.id);
+      if (existingRecord.type === NOTIFICATION_TYPE.insight) {
+        if (existingRecord.message !== notification.message || existingRecord.title !== notification.title) {
+          const index = nextNotifications.findIndex(n => n.id === notification.id);
+          if (index !== -1) {
+            nextNotifications[index] = {
+              ...existingRecord,
+              title: notification.title,
+              message: notification.message,
+              actionParams: notification.actionParams,
+              metadata: {
+                ...existingRecord.metadata,
+                ...notification.metadata
+              },
+              read: false,
+              status: 'active'
+            };
+          }
+        }
+      }
+      return;
+    }
+
     if (limitInsights && insightsThisMonth >= MAX_INSIGHTS_PER_MONTH) return;
 
     const record = createNotificationRecord(notification, notificationsEnabled);

@@ -266,7 +266,7 @@ export default function NotificationsScreen({ navigation }) {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 }}>
           {canMarkAllAsRead && (
             <TouchableOpacity onPress={markAllAsRead} style={s.markAllBtn} activeOpacity={0.85}>
-              <Text style={s.markAllText} numberOfLines={1}>Mark all</Text>
+              <Text style={s.markAllText}>Mark all as read</Text>
             </TouchableOpacity>
           )}
           {notifications.length > 0 && (
@@ -371,7 +371,7 @@ const s = StyleSheet.create({
     color: C.textDim,
   },
   markAllBtn: {
-    paddingHorizontal: 8,
+    paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: 14,
     backgroundColor: 'rgba(192, 193, 255, 0.1)',

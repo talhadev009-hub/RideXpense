@@ -31,6 +31,7 @@ export default function ProfileScreen({ navigation }) {
   const [tempName, setTempName] = useState(profile?.name || 'Driver');
 
   const [showResetModal, setShowResetModal] = useState(false);
+  const [resetStep, setResetStep] = useState(1);
   const [confirmText, setConfirmText] = useState('');
   const [loading, setLoading] = useState(false);
   const [devFocusEnabled, setDevFocusEnabled] = useState(true);
@@ -144,7 +145,6 @@ export default function ProfileScreen({ navigation }) {
   };
 
   const handleReset = async () => {
-    if (confirmText !== 'DELETE') return;
 
     try {
       setLoading(true);
@@ -471,21 +471,29 @@ export default function ProfileScreen({ navigation }) {
                 <Feather name="trash-2" size={16} color={C.error} />
                 <Text style={s.devBtnText}>Clear Notification History</Text>
               </TouchableOpacity>
-
-              {/* Reset All Data */}
-              {__DEV__ && (
-                <TouchableOpacity
-                  style={s.devBtn}
-                  activeOpacity={0.8}
-                  onPress={() => setShowResetModal(true)}
-                >
-                  <Feather name="trash-2" size={16} color={C.error} />
-                  <Text style={s.devBtnText}>Reset All Data (App Reset)</Text>
-                </TouchableOpacity>
-              )}
             </View>
           </>
         )}
+
+        {/* Danger Zone */}
+        <Text style={s.sectionLabel}>DANGER ZONE</Text>
+        <View style={[s.sectionCard, { borderColor: `${C.error}40` }]}>
+          <TouchableOpacity 
+            style={s.actionRowNoBorder} 
+            activeOpacity={0.7} 
+            onPress={() => {
+              setResetStep(1);
+              setConfirmText('');
+              setShowResetModal(true);
+            }}
+          >
+            <View style={[s.actionIconWrap, { backgroundColor: `${C.error}15` }]}>
+              <Feather name="alert-triangle" size={18} color={C.error} />
+            </View>
+            <Text style={[s.actionText, { color: C.error }]}>Reset All Data</Text>
+            <Feather name="chevron-right" size={18} color={C.textDim} style={{ marginLeft: 'auto' }} />
+          </TouchableOpacity>
+        </View>
 
       </ScrollView>
 
@@ -525,39 +533,94 @@ export default function ProfileScreen({ navigation }) {
       <Modal visible={showResetModal} transparent animationType="fade">
         <Pressable style={s.modalOverlay} onPress={() => !loading && setShowResetModal(false)}>
           <Pressable style={s.modalCard} onPress={e => e.stopPropagation()}>
-            <Text style={[s.modalTitle, { color: C.error }]}>Erase all data?</Text>
-            <Text style={s.modalSub}>This will permanently delete all entries, profile, and settings.</Text>
-            
-            <TextInput
-              style={s.modalInput}
-              value={confirmText}
-              onChangeText={setConfirmText}
-              placeholder='Type "DELETE" to confirm'
-              placeholderTextColor={C.textDim}
-              autoCapitalize="none"
-              editable={!loading}
-            />
-            
-            <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
-              <TouchableOpacity
-                style={[s.modalBtn, { backgroundColor: '#282a30', flex: 1 }]}
-                onPress={() => {
-                  setConfirmText('');
-                  setShowResetModal(false);
-                }}
-                disabled={loading}
-              >
-                <Text style={{ color: C.textMuted, fontWeight: '600' }}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[s.modalBtn, { backgroundColor: C.error, flex: 1, flexDirection: 'row', justifyContent: 'center', gap: 8 }]}
-                onPress={handleReset}
-                disabled={confirmText !== 'DELETE' || loading}
-              >
-                {loading ? <ActivityIndicator size="small" color="#fff" /> : null}
-                <Text style={{ color: '#5c0006', fontWeight: '700' }}>Delete</Text>
-              </TouchableOpacity>
-            </View>
+            {resetStep === 1 && (
+              <>
+                <Text style={[s.modalTitle, { color: C.error }]}>Reset All Data</Text>
+                <Text style={s.modalSub}>This will permanently delete:</Text>
+                <View style={{ marginBottom: 16 }}>
+                  <Text style={{ color: C.textDim, marginBottom: 4 }}>• Income & Expense history</Text>
+                  <Text style={{ color: C.textDim, marginBottom: 4 }}>• Analytics & Insights</Text>
+                  <Text style={{ color: C.textDim, marginBottom: 4 }}>• Notification & Export history</Text>
+                  <Text style={{ color: C.textDim, marginBottom: 4 }}>• Profile & App preferences</Text>
+                </View>
+                <Text style={[s.modalSub, { color: C.textPrimary, fontWeight: '600' }]}>This action cannot be undone.</Text>
+                
+                <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
+                  <TouchableOpacity
+                    style={[s.modalBtn, { backgroundColor: '#282a30', flex: 1 }]}
+                    onPress={() => setShowResetModal(false)}
+                    disabled={loading}
+                  >
+                    <Text style={{ color: C.textMuted, fontWeight: '600' }}>Cancel</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[s.modalBtn, { backgroundColor: C.error, flex: 1 }]}
+                    onPress={() => setResetStep(2)}
+                  >
+                    <Text style={{ color: '#5c0006', fontWeight: '700' }}>Continue</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            )}
+
+            {resetStep === 2 && (
+              <>
+                <Text style={[s.modalTitle, { color: C.error }]}>Confirm Reset</Text>
+                <Text style={s.modalSub}>Type RESET to continue</Text>
+                
+                <TextInput
+                  style={s.modalInput}
+                  value={confirmText}
+                  onChangeText={setConfirmText}
+                  placeholder='RESET'
+                  placeholderTextColor={C.textDim}
+                  autoCapitalize="none"
+                  editable={!loading}
+                />
+                
+                <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
+                  <TouchableOpacity
+                    style={[s.modalBtn, { backgroundColor: '#282a30', flex: 1 }]}
+                    onPress={() => setShowResetModal(false)}
+                    disabled={loading}
+                  >
+                    <Text style={{ color: C.textMuted, fontWeight: '600' }}>Cancel</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[s.modalBtn, { backgroundColor: C.error, flex: 1 }]}
+                    onPress={() => setResetStep(3)}
+                    disabled={confirmText !== 'RESET'}
+                  >
+                    <Text style={{ color: confirmText === 'RESET' ? '#5c0006' : C.textMuted, fontWeight: '700' }}>Continue</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            )}
+
+            {resetStep === 3 && (
+              <>
+                <Text style={[s.modalTitle, { color: C.error }]}>Are you absolutely sure?</Text>
+                <Text style={s.modalSub}>RideXpense will return to its first-install state.</Text>
+                
+                <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
+                  <TouchableOpacity
+                    style={[s.modalBtn, { backgroundColor: '#282a30', flex: 1 }]}
+                    onPress={() => setShowResetModal(false)}
+                    disabled={loading}
+                  >
+                    <Text style={{ color: C.textMuted, fontWeight: '600' }}>Cancel</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[s.modalBtn, { backgroundColor: C.error, flex: 1, flexDirection: 'row', justifyContent: 'center', gap: 8 }]}
+                    onPress={handleReset}
+                    disabled={loading}
+                  >
+                    {loading ? <ActivityIndicator size="small" color="#fff" /> : null}
+                    <Text style={{ color: '#5c0006', fontWeight: '700' }}>Reset Everything</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            )}
           </Pressable>
         </Pressable>
       </Modal>

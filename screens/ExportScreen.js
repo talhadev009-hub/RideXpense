@@ -104,7 +104,7 @@ function getDriverType(profile) {
 
 function getPlatform(profile) {
   const value = profile?.rideApp || profile?.platform || profile?.app;
-  return value || 'Other';
+  return value || '';
 }
 
 function getInitials(name) {
@@ -138,7 +138,10 @@ function getFileName(month, year, cacheKey = '') {
 function getReportMeta(profile, preferences) {
   const parts = [];
   if (preferences?.showDriverType !== false) parts.push(getDriverType(profile));
-  if (preferences?.showPlatform !== false) parts.push(getPlatform(profile));
+  const platform = getPlatform(profile);
+  if (preferences?.showPlatform !== false && platform) {
+    parts.push(platform);
+  }
   return parts.join(' \u2022 ');
 }
 
