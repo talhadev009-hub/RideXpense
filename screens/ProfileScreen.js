@@ -114,10 +114,15 @@ export default function ProfileScreen({ navigation }) {
       } else if (channelId === 'reports') {
         channelSound = 'report_success.wav';
       }
+      
+      const androidSound = channelSound === 'default' 
+        ? 'default' 
+        : channelSound.replace('.wav', '');
+
       await Notifications.setNotificationChannelAsync(channelId, {
         name: channelId.charAt(0).toUpperCase() + channelId.slice(1) + ' Notifications',
         importance: Notifications.AndroidImportance.HIGH,
-        sound: channelSound === 'default' ? 'default' : channelSound,
+        sound: androidSound,
       });
     }
 

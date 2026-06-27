@@ -163,25 +163,25 @@ export async function registerNotificationChannels() {
   await Notifications.setNotificationChannelAsync('income', {
     name: 'Income Reminders',
     importance: Notifications.AndroidImportance.HIGH,
-    sound: 'income_chime.wav',
+    sound: 'income_chime',
   });
   
   await Notifications.setNotificationChannelAsync('expense', {
     name: 'Expense Reminders',
     importance: Notifications.AndroidImportance.HIGH,
-    sound: 'expense_tap.wav',
+    sound: 'expense_tap',
   });
   
   await Notifications.setNotificationChannelAsync('insights', {
     name: 'Monthly Insights',
     importance: Notifications.AndroidImportance.HIGH,
-    sound: 'insight_bell.wav',
+    sound: 'insight_bell',
   });
   
   await Notifications.setNotificationChannelAsync('reports', {
     name: 'Reports & Exports',
     importance: Notifications.AndroidImportance.HIGH,
-    sound: 'report_success.wav',
+    sound: 'report_success',
   });
 }
 
@@ -198,10 +198,15 @@ export async function triggerPushNotification(title, message, data = {}, sound =
       } else if (channelId === 'reports') {
         channelSound = 'report_success.wav';
       }
+      
+      const androidSound = channelSound === 'default' 
+        ? 'default' 
+        : channelSound.replace('.wav', '');
+
       await Notifications.setNotificationChannelAsync(channelId, {
         name: channelId.charAt(0).toUpperCase() + channelId.slice(1) + ' Notifications',
         importance: Notifications.AndroidImportance.HIGH,
-        sound: channelSound === 'default' ? 'default' : channelSound,
+        sound: androidSound,
       });
     }
 
