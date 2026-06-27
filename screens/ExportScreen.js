@@ -821,8 +821,7 @@ export default function ExportScreen({ navigation, route }) {
         triggerPushNotification(
           'Report Generated Successfully',
           `Your report for ${report.monthLabel} was generated and shared.`,
-          { actionTarget: 'ExportCenter' },
-          'export_success.wav'
+          { actionTarget: 'ExportCenter' }
         );
       }
 

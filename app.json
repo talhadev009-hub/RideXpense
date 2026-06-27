@@ -36,14 +36,7 @@
         "expo-notifications",
         {
           "icon": "./assets/icon.png",
-          "color": "#0d0096",
-          "sounds": [
-            "./assets/sounds/income_chime.wav",
-            "./assets/sounds/expense_tap.wav",
-            "./assets/sounds/insight_bell.wav",
-            "./assets/sounds/export_success.wav",
-            "./assets/sounds/report_success.wav"
-          ]
+          "color": "#0d0096"
         }
       ]
     ],

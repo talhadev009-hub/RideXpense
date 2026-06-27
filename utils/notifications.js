@@ -149,74 +149,15 @@ function exceedsInsightThreshold(current, previous) {
 
 import { Platform } from 'react-native';
 
-export function getChannelForSound(soundFile) {
-  if (soundFile === 'income_chime.wav') return 'income';
-  if (soundFile === 'expense_tap.wav') return 'expense';
-  if (soundFile === 'insight_bell.wav') return 'insights';
-  if (soundFile === 'report_success.wav' || soundFile === 'export_success.wav') return 'reports';
-  return 'default';
-}
 
-export async function registerNotificationChannels() {
-  if (Platform.OS !== 'android') return;
-  
-  await Notifications.setNotificationChannelAsync('income', {
-    name: 'Income Reminders',
-    importance: Notifications.AndroidImportance.HIGH,
-    sound: 'income_chime',
-  });
-  
-  await Notifications.setNotificationChannelAsync('expense', {
-    name: 'Expense Reminders',
-    importance: Notifications.AndroidImportance.HIGH,
-    sound: 'expense_tap',
-  });
-  
-  await Notifications.setNotificationChannelAsync('insights', {
-    name: 'Monthly Insights',
-    importance: Notifications.AndroidImportance.HIGH,
-    sound: 'insight_bell',
-  });
-  
-  await Notifications.setNotificationChannelAsync('reports', {
-    name: 'Reports & Exports',
-    importance: Notifications.AndroidImportance.HIGH,
-    sound: 'report_success',
-  });
-}
 
-export async function triggerPushNotification(title, message, data = {}, sound = null) {
+export async function triggerPushNotification(title, message, data = {}) {
   try {
-    const soundFile = sound || 'default';
-    const channelId = getChannelForSound(soundFile);
-
-    
-    if (Platform.OS === 'android') {
-      let channelSound = soundFile;
-      if (channelId === 'reports' && soundFile === 'export_success.wav') {
-        channelSound = 'export_success.wav';
-      } else if (channelId === 'reports') {
-        channelSound = 'report_success.wav';
-      }
-      
-      const androidSound = channelSound === 'default' 
-        ? 'default' 
-        : channelSound.replace('.wav', '');
-
-      await Notifications.setNotificationChannelAsync(channelId, {
-        name: channelId.charAt(0).toUpperCase() + channelId.slice(1) + ' Notifications',
-        importance: Notifications.AndroidImportance.HIGH,
-        sound: androidSound,
-      });
-    }
-
     await Notifications.scheduleNotificationAsync({
       content: {
         title,
         body: message,
         data,
-        sound: soundFile,
-        ...((Platform.OS === 'android') ? { channelId } : {}),
       },
       trigger: null,
     });
@@ -235,10 +176,6 @@ export async function syncPushNotificationSchedules(entries, settings, runtime) 
 
     const now = new Date();
     const nextRuntime = { ...(runtime || { lastIncomeMsgIdx: -1, lastExpenseMsgIdx: -1, lastInsightMsgIdx: -1 }) };
-
-    if (Platform.OS === 'android') {
-      await registerNotificationChannels();
-    }
 
     for (let i = 0; i < 7; i++) {
       const targetDate = new Date(now);
