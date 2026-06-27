@@ -150,7 +150,7 @@ export default function OnboardingScreen({ onDone }) {
                 Welcome to{'\n'}
                 <Text style={{ color: C.primary }}>RideXpense</Text>
               </Text>
-              <Text style={s.welcomeSub}>Track every Rupee, grow every month.</Text>
+              <Text style={s.welcomeSub}>Because Every Drop of Fuel Counts.</Text>
             </View>
 
             {/* Bottom action */}
