@@ -17,6 +17,7 @@ import UtilityInfoScreen from './screens/UtilityInfoScreen';
 import InsightDetailScreen from './screens/InsightDetailScreen';
 import ExportScreen from './screens/ExportScreen';
 import ReportPreferencesScreen from './screens/ReportPreferencesScreen';
+import NotificationPreferencesScreen from './screens/NotificationPreferencesScreen';
 import OnboardingScreen from './screens/OnboardingScreen';
 import { MonthProvider } from './context/MonthContext';
 import { NotificationProvider } from './context/NotificationContext';
@@ -166,6 +167,7 @@ export default function App() {
                     <Stack.Screen name="Notifications" component={NotificationsScreen} options={SECONDARY_SCREEN_OPTIONS} />
                     <Stack.Screen name="ExportCenter" component={ExportScreen} options={SECONDARY_SCREEN_OPTIONS} />
                     <Stack.Screen name="ReportPreferences" component={ReportPreferencesScreen} options={SECONDARY_SCREEN_OPTIONS} />
+                    <Stack.Screen name="NotificationPreferences" component={NotificationPreferencesScreen} options={SECONDARY_SCREEN_OPTIONS} />
                     <Stack.Screen name="UtilityInfo" component={UtilityInfoScreen} options={SECONDARY_SCREEN_OPTIONS} />
                     <Stack.Screen name="InsightDetail" component={InsightDetailScreen} options={SECONDARY_SCREEN_OPTIONS} />
                   </>

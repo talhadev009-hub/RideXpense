@@ -833,7 +833,7 @@ export default function ExportScreen({ navigation, route }) {
         message: `Your report for ${report.monthLabel} was generated and shared.`,
         createdAt: now.toISOString(),
         read: false,
-        status: 'history',
+        status: 'active',
         actionTarget: 'ExportCenter',
         ctaLabel: 'Open Export Center',
         metadata: { type: 'export', timestamp: now.toISOString() },

@@ -24,7 +24,7 @@ const C = {
 export default function ProfileScreen({ navigation }) {
   const insets = useSafeAreaInsets();
   const { profile, updateName, pickImage, profileImage, setProfile, setProfileImage, updateReportPreferences } = useProfile();
-  const { notificationsEnabled, toggleNotifications, resetNotificationState, refreshNotifications } = useNotifications();
+  const { resetNotificationState, refreshNotifications } = useNotifications();
   const { setMonth, setYear } = useContext(MonthContext);
   const [showNameModal, setShowNameModal] = useState(false);
   const [tempName, setTempName] = useState(profile?.name || 'Driver');
@@ -139,20 +139,13 @@ export default function ProfileScreen({ navigation }) {
           <TouchableOpacity 
             style={s.actionRow} 
             activeOpacity={0.7} 
-            onPress={toggleNotifications}
+            onPress={() => navigation.navigate('NotificationPreferences')}
           >
             <View style={[s.actionIconWrap, { backgroundColor: 'rgba(74, 222, 128, 0.1)' }]}>
               <Feather name="bell" size={18} color="#4ade80" />
             </View>
             <Text style={s.actionText}>Notifications</Text>
-            <View pointerEvents="none" style={{ marginLeft: 'auto' }}>
-              <Switch
-                value={notificationsEnabled}
-                onValueChange={toggleNotifications}
-                trackColor={{ false: '#282a30', true: '#4ade80' }}
-                thumbColor="#fff"
-              />
-            </View>
+            <Feather name="chevron-right" size={18} color={C.textDim} style={{ marginLeft: 'auto' }} />
           </TouchableOpacity>
         </View>
 

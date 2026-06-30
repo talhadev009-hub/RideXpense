@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Notifications from 'expo-notifications';
 import {
   buildSystemNotification,
   createDefaultNotificationRuntime,
@@ -15,12 +16,22 @@ import {
   syncPushNotificationSchedules,
 } from '../utils/notifications';
 
+const DEFAULT_SETTINGS = {
+  pushNotificationsEnabled: true,
+  inAppNotificationsEnabled: true,
+  incomeReminders: true,
+  expenseReminders: true,
+  monthlyInsights: true,
+  exportConfirmations: true,
+};
+
 export const NotificationContext = createContext({
-  notificationsEnabled: true,
+  settings: DEFAULT_SETTINGS,
+  osPermission: 'unknown',
   notifications: [],
   unreadCount: 0,
   hydrated: false,
-  toggleNotifications: () => {},
+  updateSettings: async () => {},
   markAsRead: () => {},
   markAllAsRead: () => {},
   completeNotification: () => {},
@@ -30,6 +41,7 @@ export const NotificationContext = createContext({
   addSystemNotification: async () => {},
   resetNotificationState: async () => {},
   clearAllNotifications: async () => {},
+  checkOSPermission: async () => {},
   lastReceivedAt: null,
 });
 
@@ -44,34 +56,41 @@ function parseStoredArray(value) {
 }
 
 function parseStoredSettings(value) {
-  if (!value) return { notificationsEnabled: true };
+  if (!value) return DEFAULT_SETTINGS;
   try {
     const parsed = JSON.parse(value);
     return {
-      notificationsEnabled: typeof parsed?.notificationsEnabled === 'boolean' ? parsed.notificationsEnabled : true,
+      pushNotificationsEnabled: typeof parsed?.pushNotificationsEnabled === 'boolean' ? parsed.pushNotificationsEnabled : DEFAULT_SETTINGS.pushNotificationsEnabled,
+      inAppNotificationsEnabled: typeof parsed?.inAppNotificationsEnabled === 'boolean' ? parsed.inAppNotificationsEnabled : DEFAULT_SETTINGS.inAppNotificationsEnabled,
+      incomeReminders: typeof parsed?.incomeReminders === 'boolean' ? parsed.incomeReminders : DEFAULT_SETTINGS.incomeReminders,
+      expenseReminders: typeof parsed?.expenseReminders === 'boolean' ? parsed.expenseReminders : DEFAULT_SETTINGS.expenseReminders,
+      monthlyInsights: typeof parsed?.monthlyInsights === 'boolean' ? parsed.monthlyInsights : DEFAULT_SETTINGS.monthlyInsights,
+      exportConfirmations: typeof parsed?.exportConfirmations === 'boolean' ? parsed.exportConfirmations : DEFAULT_SETTINGS.exportConfirmations,
     };
   } catch {
-    return { notificationsEnabled: true };
+    return DEFAULT_SETTINGS;
   }
 }
 
 export function NotificationProvider({ children }) {
-  const [notificationsEnabled, setNotificationsEnabled] = useState(true);
+  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const [osPermission, setOsPermission] = useState('unknown');
   const [notifications, setNotifications] = useState([]);
   const [runtime, setRuntime] = useState(createDefaultNotificationRuntime());
   const [hydrated, setHydrated] = useState(false);
   const [appIsActive, setAppIsActive] = useState(AppState.currentState === 'active');
   const [lastReceivedAt, setLastReceivedAt] = useState(null);
+  
   const appState = useRef(AppState.currentState);
   const notificationsRef = useRef([]);
   const runtimeRef = useRef(createDefaultNotificationRuntime());
-  const enabledRef = useRef(true);
+  const settingsRef = useRef(DEFAULT_SETTINGS);
   const idleTimerRef = useRef(null);
 
-  const persistSettings = useCallback(async (enabled) => {
+  const persistSettings = useCallback(async (newSettings) => {
     await AsyncStorage.setItem(
       NOTIFICATION_STORAGE_KEYS.settings,
-      JSON.stringify({ notificationsEnabled: enabled }),
+      JSON.stringify(newSettings),
     );
   }, []);
 
@@ -119,12 +138,13 @@ export function NotificationProvider({ children }) {
       now,
       reason,
     });
+    
     const nextNotifications = generateNotifications({
       entries,
       existingNotifications: notificationsRef.current,
       runtime: runtimeRef.current,
       now,
-      notificationsEnabled: enabledRef.current,
+      settings: settingsRef.current,
       includeInsights,
       includeReminders: true,
     });
@@ -132,20 +152,22 @@ export function NotificationProvider({ children }) {
     let nextRuntime = includeInsights ? finalizeNotificationRuntime(runtimeRef.current, now, true) : { ...runtimeRef.current };
     
     // Sync external push schedules for upcoming days
-    nextRuntime = await syncPushNotificationSchedules(entries, { notificationsEnabled: enabledRef.current }, nextRuntime);
+    nextRuntime = await syncPushNotificationSchedules(entries, settingsRef.current, nextRuntime);
 
     commitNotifications(nextNotifications);
     commitRuntime(nextRuntime);
   }, [commitNotifications, commitRuntime]);
 
-  const toggleNotifications = useCallback((nextValue) => {
-    setNotificationsEnabled((current) => {
-      const resolved = typeof nextValue === 'boolean' ? nextValue : !current;
-      enabledRef.current = resolved;
-      persistSettings(resolved).catch(() => {});
-      return resolved;
+  const updateSettings = useCallback(async (updates) => {
+    setSettings((current) => {
+      const next = { ...current, ...updates };
+      settingsRef.current = next;
+      persistSettings(next).catch(() => {});
+      // Refresh to apply any new push schedule changes immediately
+      refreshNotifications(undefined, { reason: 'settings-change' }).catch(() => {});
+      return next;
     });
-  }, [persistSettings]);
+  }, [persistSettings, refreshNotifications]);
 
   const markAsRead = useCallback(async (id) => {
     if (!id) return;
@@ -270,8 +292,8 @@ export function NotificationProvider({ children }) {
 
   const resetNotificationState = useCallback(async () => {
     const nextRuntime = createDefaultNotificationRuntime();
-    setNotificationsEnabled(true);
-    enabledRef.current = true;
+    setSettings(DEFAULT_SETTINGS);
+    settingsRef.current = DEFAULT_SETTINGS;
     setNotifications([]);
     notificationsRef.current = [];
     setRuntime(nextRuntime);
@@ -287,6 +309,30 @@ export function NotificationProvider({ children }) {
     ]);
   }, []);
 
+  const checkOSPermission = useCallback(async (currentSettings) => {
+    const isExternalCall = !currentSettings;
+    const baseSettings = currentSettings || settingsRef.current;
+    let finalSettings = { ...baseSettings };
+    try {
+      const { status } = await Notifications.getPermissionsAsync();
+      const permissionState = status === 'granted' ? 'granted' : 'denied';
+      setOsPermission(permissionState);
+      
+      const shouldBeEnabled = permissionState === 'granted';
+      if (finalSettings.pushNotificationsEnabled !== shouldBeEnabled) {
+        finalSettings.pushNotificationsEnabled = shouldBeEnabled;
+        persistSettings(finalSettings).catch(() => {});
+        if (isExternalCall) {
+          settingsRef.current = finalSettings;
+          setSettings(finalSettings);
+        }
+      }
+    } catch (error) {
+      setOsPermission('unknown');
+    }
+    return finalSettings;
+  }, [persistSettings]);
+
   useEffect(() => {
     let mounted = true;
 
@@ -300,7 +346,10 @@ export function NotificationProvider({ children }) {
         ]);
         if (!mounted) return;
 
-        const nextSettings = parseStoredSettings(storedSettings);
+        let nextSettings = parseStoredSettings(storedSettings);
+        // Force sync with OS on boot
+        nextSettings = await checkOSPermission(nextSettings);
+
         const nextNotifications = parseStoredArray(storedNotifications);
         const nextRuntime = parseNotificationRuntime(storedRuntime);
         const nextEntries = parseStoredArray(storedEntries);
@@ -313,7 +362,7 @@ export function NotificationProvider({ children }) {
           entries: nextEntries,
           existingNotifications: nextNotifications,
           runtime: nextRuntime,
-          notificationsEnabled: nextSettings.notificationsEnabled,
+          settings: nextSettings,
           includeInsights,
           includeReminders: true,
         });
@@ -323,10 +372,11 @@ export function NotificationProvider({ children }) {
           
         finalizedRuntime = await syncPushNotificationSchedules(nextEntries, nextSettings, finalizedRuntime);
 
-        enabledRef.current = nextSettings.notificationsEnabled;
+        settingsRef.current = nextSettings;
         notificationsRef.current = generated;
         runtimeRef.current = finalizedRuntime;
-        setNotificationsEnabled(nextSettings.notificationsEnabled);
+        
+        setSettings(nextSettings);
         setNotifications(generated);
         setRuntime(finalizedRuntime);
         setHydrated(true);
@@ -338,10 +388,14 @@ export function NotificationProvider({ children }) {
       } catch {
         if (!mounted) return;
         const fallbackRuntime = createDefaultNotificationRuntime();
-        enabledRef.current = true;
+        let fallbackSettings = DEFAULT_SETTINGS;
+        fallbackSettings = await checkOSPermission(fallbackSettings);
+        
+        settingsRef.current = fallbackSettings;
         notificationsRef.current = [];
         runtimeRef.current = fallbackRuntime;
-        setNotificationsEnabled(true);
+        
+        setSettings(fallbackSettings);
         setNotifications([]);
         setRuntime(fallbackRuntime);
         setHydrated(true);
@@ -358,11 +412,18 @@ export function NotificationProvider({ children }) {
   useEffect(() => {
     if (!hydrated) return undefined;
 
-    const subscription = AppState.addEventListener('change', (nextState) => {
+    const subscription = AppState.addEventListener('change', async (nextState) => {
       const wasBackground = appState.current === 'background' || appState.current === 'inactive';
       appState.current = nextState;
       setAppIsActive(nextState === 'active');
+      
       if (wasBackground && nextState === 'active') {
+        // App resumed, re-verify OS permissions
+        const syncedSettings = await checkOSPermission(settingsRef.current);
+        if (syncedSettings.pushNotificationsEnabled !== settingsRef.current.pushNotificationsEnabled) {
+          settingsRef.current = syncedSettings;
+          setSettings(syncedSettings);
+        }
         refreshNotifications(undefined, { reason: 'app-foreground' }).catch(() => {});
       }
     });
@@ -406,11 +467,12 @@ export function NotificationProvider({ children }) {
   );
 
   const value = useMemo(() => ({
-    notificationsEnabled,
+    settings,
+    osPermission,
     notifications,
     unreadCount,
     hydrated,
-    toggleNotifications,
+    updateSettings,
     markAsRead,
     markAllAsRead,
     completeNotification,
@@ -420,13 +482,15 @@ export function NotificationProvider({ children }) {
     addSystemNotification,
     resetNotificationState,
     clearAllNotifications,
+    checkOSPermission,
     lastReceivedAt,
   }), [
-    notificationsEnabled,
+    settings,
+    osPermission,
     notifications,
     unreadCount,
     hydrated,
-    toggleNotifications,
+    updateSettings,
     markAsRead,
     markAllAsRead,
     completeNotification,
@@ -436,6 +500,7 @@ export function NotificationProvider({ children }) {
     addSystemNotification,
     resetNotificationState,
     clearAllNotifications,
+    checkOSPermission,
     lastReceivedAt,
   ]);
 

@@ -172,7 +172,7 @@ export async function syncPushNotificationSchedules(entries, settings, runtime) 
   try {
     await Notifications.cancelAllScheduledNotificationsAsync();
     
-    if (!settings?.notificationsEnabled) return runtime;
+    if (!settings?.pushNotificationsEnabled) return runtime;
 
     const now = new Date();
     const nextRuntime = { ...(runtime || { lastIncomeMsgIdx: -1, lastExpenseMsgIdx: -1, lastInsightMsgIdx: -1 }) };
@@ -186,23 +186,18 @@ export async function syncPushNotificationSchedules(entries, settings, runtime) 
       const hasIncome = dayEntries.some((entry) => entry?.type === 'income');
       const hasExpense = dayEntries.some((entry) => entry?.type === 'expense');
 
-      if (!hasIncome) {
+      if (!hasIncome && settings?.incomeReminders !== false) {
         const incomeTime = new Date(targetDate);
         incomeTime.setHours(20, 0, 0, 0);
         if (incomeTime > now) {
           const { msg, index } = getRandomMessage(INCOME_MESSAGES, nextRuntime.lastIncomeMsgIdx);
           nextRuntime.lastIncomeMsgIdx = index;
-          const soundFile = 'income_chime.wav';
-          
-
           
           await Notifications.scheduleNotificationAsync({
             content: {
               title: msg.title,
               body: msg.message,
-              sound: soundFile,
               data: { actionTarget: 'Add', actionParams: { presetType: 'income', source: 'push-reminder' } },
-              ...((Platform.OS === 'android') ? { channelId: 'income' } : {}),
             },
             trigger: {
               type: Notifications.SchedulableTriggerInputTypes.DATE,
@@ -212,23 +207,18 @@ export async function syncPushNotificationSchedules(entries, settings, runtime) 
         }
       }
 
-      if (!hasExpense) {
+      if (!hasExpense && settings?.expenseReminders !== false) {
         const expenseTime = new Date(targetDate);
         expenseTime.setHours(20, 15, 0, 0);
         if (expenseTime > now) {
           const { msg, index } = getRandomMessage(EXPENSE_MESSAGES, nextRuntime.lastExpenseMsgIdx);
           nextRuntime.lastExpenseMsgIdx = index;
-          const soundFile = 'expense_tap.wav';
-
-
 
           await Notifications.scheduleNotificationAsync({
             content: {
               title: msg.title,
               body: msg.message,
-              sound: soundFile,
               data: { actionTarget: 'Add', actionParams: { presetType: 'expense', source: 'push-reminder' } },
-              ...((Platform.OS === 'android') ? { channelId: 'expense' } : {}),
             },
             trigger: {
               type: Notifications.SchedulableTriggerInputTypes.DATE,
@@ -243,20 +233,15 @@ export async function syncPushNotificationSchedules(entries, settings, runtime) 
     const insightTime = new Date(endOfMonth);
     insightTime.setDate(insightTime.getDate() - 3);
     insightTime.setHours(10, 0, 0, 0); 
-    if (insightTime > now) {
+    if (insightTime > now && settings?.monthlyInsights !== false) {
       const { msg, index } = getRandomMessage(MONTHLY_INSIGHT_MESSAGES, nextRuntime.lastInsightMsgIdx);
       nextRuntime.lastInsightMsgIdx = index;
-      const soundFile = 'insight_bell.wav';
-
-
 
       await Notifications.scheduleNotificationAsync({
         content: {
           title: msg.title,
           body: msg.message,
-          sound: soundFile,
           data: { actionTarget: 'Reports', actionParams: { source: 'monthly-reminder' } },
-          ...((Platform.OS === 'android') ? { channelId: 'insights' } : {}),
         },
         trigger: {
           type: Notifications.SchedulableTriggerInputTypes.DATE,
@@ -692,10 +677,12 @@ export function generateNotifications({
   existingNotifications,
   runtime,
   now = new Date(),
-  notificationsEnabled = true,
+  settings = {},
   includeInsights = true,
   includeReminders = true,
 }) {
+  if (settings.inAppNotificationsEnabled === false) return Array.isArray(existingNotifications) ? existingNotifications : [];
+
   const safeEntries = Array.isArray(entries) ? entries : [];
   const existing = Array.isArray(existingNotifications) ? existingNotifications : [];
   const nextNotifications = [...existing];
@@ -734,13 +721,13 @@ export function generateNotifications({
 
     if (limitInsights && insightsThisMonth >= MAX_INSIGHTS_PER_MONTH) return;
 
-    const record = createNotificationRecord(notification, notificationsEnabled);
+    const record = createNotificationRecord(notification, true);
     notificationsById.set(record.id, record);
     nextNotifications.push(record);
     if (record.type === NOTIFICATION_TYPE.insight) insightsThisMonth += 1;
   };
 
-  if (includeInsights) {
+  if (includeInsights && settings.monthlyInsights !== false) {
     buildInsightNotifications(safeEntries, now).forEach((notification) => {
       pushIfNew(notification, { limitInsights: true });
     });
