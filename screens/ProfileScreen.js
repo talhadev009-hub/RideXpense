@@ -54,7 +54,7 @@ export default function ProfileScreen({ navigation }) {
       await resetNotificationState();
 
       // 2. Reset profile context manually (important)
-      setProfile({ name: 'Driver', vehicle: 'car', rideApp: '' });
+      setProfile({ name: 'Driver', vehicle: 'car', platforms: [] });
       setProfileImage(null);
       await updateReportPreferences({
         showProfilePhoto: true,
@@ -108,7 +108,10 @@ export default function ProfileScreen({ navigation }) {
             
             <View style={{ marginLeft: 16 }}>
               <Text style={s.nameText}>{profile?.name || 'Driver'}</Text>
-              <Text style={s.subText}>{profile?.vehicle === 'bike' ? 'Bike Rider' : 'Car Driver'}</Text>
+              <Text style={s.subText}>
+                {profile?.vehicle === 'bike' ? 'Bike Rider' : 'Car Driver'}
+                {profile?.platforms?.length ? ` • ${profile.platforms.join(', ')}` : ''}
+              </Text>
             </View>
           </View>
           

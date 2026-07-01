@@ -233,8 +233,14 @@ export default function DashboardScreen({ navigation }) {
   const rate = inc > 0 ? Math.round(net / inc * 100) : 0;
 
   const { dInc, dExp, dNet } = useMemo(() => {
+    const getUniqueDays = (arr) => new Set(arr.map(e => e.date)).size;
+    const isEligible = 
+      getUniqueDays(currentMonthEntries) >= 15 &&
+      prevMonthEntries.length >= 5 &&
+      getUniqueDays(prevMonthEntries) >= 5;
+
     const diff = (c, p) => {
-      if (!p) return null;
+      if (!isEligible || !p) return null;
       const d = c - p, pct = Math.round(Math.abs(d) / p * 100);
       return { up: d >= 0, pct };
     };
@@ -243,7 +249,7 @@ export default function DashboardScreen({ navigation }) {
       dExp: diff(exp, prevTotals.expense),
       dNet: diff(net, prevTotals.income - prevTotals.expense)
     };
-  }, [inc, exp, net, prevTotals]);
+  }, [inc, exp, net, prevTotals, currentMonthEntries, prevMonthEntries]);
 
   const today = new Date().toISOString().split('T')[0];
   const td = currentMonthEntries.filter(e => e.date === today);
@@ -547,7 +553,7 @@ export default function DashboardScreen({ navigation }) {
             const isInc = e.type === 'income';
             return (
               <View key={e.id} style={s.entryCard}>
-                <View style={[s.entryIconWrap, { backgroundColor: isInc ? '#0267b840' : '#93000a40' }]}>
+                <View style={[s.entryIconWrap, { backgroundColor: isInc ? `${C.tertiary}25` : `${C.error}25` }]}>
                   <MaterialCommunityIcons
                     name={CAT_ICONS[e.category] || 'dots-horizontal'}
                     size={22}

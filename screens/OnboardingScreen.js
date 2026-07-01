@@ -1,7 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
-  View, Text, TextInput, TouchableOpacity,
-  StyleSheet, Dimensions, Animated, Easing, Image, Alert, ActivityIndicator
+  View, Text, TextInput, TouchableOpacity, TouchableWithoutFeedback, Keyboard,
+  StyleSheet, Dimensions, Animated, Easing, Image, Alert, ActivityIndicator,
+  KeyboardAvoidingView, ScrollView, Platform
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -58,7 +59,7 @@ export default function OnboardingScreen({ onDone }) {
   const [step, setStep]       = useState(0);
   const [name, setName]       = useState('');
   const [vehicle, setVehicle] = useState('');
-  const [rideApp, setRideApp] = useState('');
+  const [platforms, setPlatforms] = useState([]);
   const [platformName, setPlatformName] = useState('');
 
   const fadeAnim  = useRef(new Animated.Value(1)).current;
@@ -90,17 +91,17 @@ export default function OnboardingScreen({ onDone }) {
   };
 
   const finish = async () => {
-    let finalRideApp = rideApp;
-    if (rideApp === 'Other') {
-      finalRideApp = platformName.trim() ? platformName.trim() : '';
+    let finalPlatforms = platforms.filter(p => p !== 'Other');
+    if (platforms.includes('Other') && platformName.trim()) {
+      finalPlatforms.push(platformName.trim());
     }
 
     await AsyncStorage.setItem('rt_profile', JSON.stringify({
       name,
       vehicle,
-      rideApp: finalRideApp,
+      platforms: finalPlatforms,
     }));
-    setProfile({ name, vehicle, rideApp: finalRideApp });
+    setProfile({ name, vehicle, platforms: finalPlatforms });
     fadeTransition(4);
   };
 
@@ -138,7 +139,8 @@ export default function OnboardingScreen({ onDone }) {
         </TouchableOpacity>
       )}
 
-      <Animated.View style={[{ flex: 1 }, { opacity: fadeAnim }]} removeClippedSubviews={false}>
+      <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
+        <Animated.View style={[{ flex: 1 }, { opacity: fadeAnim }]} removeClippedSubviews={false}>
 
         {/* ─── STEP 0 — Welcome ─── */}
         {step === 0 && (
@@ -201,15 +203,29 @@ export default function OnboardingScreen({ onDone }) {
               </View>
 
               <Text style={s.fieldLabel}>FULL NAME</Text>
-              <View style={s.inputWrap}>
+              <View style={[s.inputWrap, { flexDirection: 'row', alignItems: 'center' }]}>
                 <TextInput
-                  style={s.input}
+                  style={[s.input, { flex: 1 }]}
                   value={name}
                   onChangeText={setName}
                   placeholder="Enter your name"
                   placeholderTextColor={C.textDim}
                   autoFocus
+                  onSubmitEditing={() => name.trim() && fadeTransition(2)}
+                  returnKeyType="next"
                 />
+                {name.trim().length > 0 && (
+                  <TouchableOpacity
+                    style={{
+                      width: 36, height: 36, backgroundColor: C.primary,
+                      borderRadius: 18, alignItems: 'center', justifyContent: 'center',
+                      marginLeft: 8,
+                    }}
+                    onPress={() => fadeTransition(2)}
+                  >
+                    <Feather name="arrow-right" size={18} color="#0d0096" />
+                  </TouchableOpacity>
+                )}
                 <View style={s.inputUnderline} />
               </View>
             </View>
@@ -297,18 +313,31 @@ export default function OnboardingScreen({ onDone }) {
               <ProgressDots total={4} current={3} />
             </View>
 
-            <View style={s.stepContent}>
-              <Text style={s.stepTitle}>Which apps do you use?</Text>
-              <Text style={s.stepSub}>Select all platforms you drive for to customize your ledger.</Text>
+            <KeyboardAvoidingView 
+              style={{ flex: 1 }} 
+              behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            >
+              <ScrollView 
+                contentContainerStyle={{ flexGrow: 1 }}
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+              >
+                <View style={s.stepContent}>
+                  <Text style={s.stepTitle}>Which apps do you use?</Text>
+                  <Text style={s.stepSub}>Select the platforms you drive with to personalize reports and insights.</Text>
 
               <View style={s.appGrid} renderToHardwareTextureAndroid>
                 {APPS.map(app => {
-                  const selected = rideApp === app.key;
+                  const selected = platforms.includes(app.key);
                   return (
                     <TouchableOpacity
                       key={app.key}
                       style={[s.appCard, selected && s.appCardActive]}
-                      onPress={() => setRideApp(app.key)}
+                      onPress={() => setPlatforms(prev => 
+                        prev.includes(app.key) 
+                          ? prev.filter(p => p !== app.key) 
+                          : [...prev, app.key]
+                      )}
                       activeOpacity={0.85}
                     >
                       {/* Check icon top right */}
@@ -329,7 +358,7 @@ export default function OnboardingScreen({ onDone }) {
                 })}
               </View>
 
-              {rideApp === 'Other' && (
+              {platforms.includes('Other') && (
                 <View style={{ marginTop: 24 }}>
                   <Text style={s.fieldLabel}>PLATFORM NAME (OPTIONAL)</Text>
                   <View style={s.inputWrap}>
@@ -345,16 +374,18 @@ export default function OnboardingScreen({ onDone }) {
                 </View>
               )}
             </View>
+          </ScrollView>
 
             <View style={[s.bottomArea, { backgroundColor: `${C.bg}cc` }]}>
               <TouchableOpacity
-                style={[s.primaryBtn, !rideApp && s.primaryBtnDisabled]}
-                onPress={() => rideApp && finish()}
+                style={[s.primaryBtn, platforms.length === 0 && s.primaryBtnDisabled]}
+                onPress={() => platforms.length > 0 && finish()}
               >
-                <Text style={[s.primaryBtnTxt, !rideApp && { color: C.textMuted }]}>Finish Setup</Text>
-                <Feather name="arrow-right" size={18} color={rideApp ? '#0d0096' : C.textMuted} />
+                <Text style={[s.primaryBtnTxt, platforms.length === 0 && { color: C.textMuted }]}>Finish Setup</Text>
+                <Feather name="arrow-right" size={18} color={platforms.length > 0 ? '#0d0096' : C.textMuted} />
               </TouchableOpacity>
             </View>
+            </KeyboardAvoidingView>
           </View>
         )}
 
@@ -383,11 +414,15 @@ export default function OnboardingScreen({ onDone }) {
                 </View>
                 <View style={[s.summaryRow, { borderBottomWidth: 0 }]}>
                   <Text style={s.summaryLabel}>App</Text>
-                  <Text style={s.summaryVal}>{rideApp === 'Other' ? (platformName.trim() || 'None') : rideApp}</Text>
+                  <Text style={s.summaryVal}>
+                    {platforms.includes('Other') && platformName.trim()
+                      ? platforms.filter(p => p !== 'Other').concat(platformName.trim()).join(', ')
+                      : platforms.join(', ') || 'None'}
+                  </Text>
                 </View>
               </View>
 
-              <Text style={s.stepSub}>Start logging your daily rides and watch your savings grow!</Text>
+              <Text style={s.stepSub}>Because Every Drop of Fuel Counts.</Text>
             </View>
 
             <View style={s.bottomArea}>
@@ -415,7 +450,8 @@ export default function OnboardingScreen({ onDone }) {
           </Animated.View>
         )}
 
-      </Animated.View>
+        </Animated.View>
+      </TouchableWithoutFeedback>
     </SafeAreaView>
   );
 }

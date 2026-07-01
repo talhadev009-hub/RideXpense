@@ -36,11 +36,9 @@ export const NotificationContext = createContext({
   markAllAsRead: () => {},
   completeNotification: () => {},
   markNotificationViewed: () => {},
-  dismissNotification: () => {},
   refreshNotifications: async () => {},
   addSystemNotification: async () => {},
   resetNotificationState: async () => {},
-  clearAllNotifications: async () => {},
   checkOSPermission: async () => {},
   lastReceivedAt: null,
 });
@@ -108,12 +106,6 @@ export function NotificationProvider({ children }) {
     );
   }, []);
 
-  const commitNotifications = useCallback((nextNotifications) => {
-    notificationsRef.current = nextNotifications;
-    setNotifications(nextNotifications);
-    persistNotifications(nextNotifications).catch(() => {});
-  }, [persistNotifications]);
-
   const commitRuntime = useCallback((nextRuntime) => {
     runtimeRef.current = nextRuntime;
     setRuntime(nextRuntime);
@@ -139,24 +131,28 @@ export function NotificationProvider({ children }) {
       reason,
     });
     
-    const nextNotifications = generateNotifications({
-      entries,
-      existingNotifications: notificationsRef.current,
-      runtime: runtimeRef.current,
-      now,
-      settings: settingsRef.current,
-      includeInsights,
-      includeReminders: true,
-    });
-
     let nextRuntime = includeInsights ? finalizeNotificationRuntime(runtimeRef.current, now, true) : { ...runtimeRef.current };
     
     // Sync external push schedules for upcoming days
     nextRuntime = await syncPushNotificationSchedules(entries, settingsRef.current, nextRuntime);
 
-    commitNotifications(nextNotifications);
+    setNotifications((current) => {
+      const nextNotifications = generateNotifications({
+        entries,
+        existingNotifications: current,
+        runtime: nextRuntime,
+        now,
+        settings: settingsRef.current,
+        includeInsights,
+        includeReminders: true,
+      });
+      notificationsRef.current = nextNotifications;
+      persistNotifications(nextNotifications).catch(() => {});
+      return nextNotifications;
+    });
+
     commitRuntime(nextRuntime);
-  }, [commitNotifications, commitRuntime]);
+  }, [commitRuntime, persistNotifications]);
 
   const updateSettings = useCallback(async (updates) => {
     setSettings((current) => {
@@ -271,23 +267,6 @@ export function NotificationProvider({ children }) {
       setLastReceivedAt(systemNotification.createdAt);
       return next;
     });
-  }, [persistNotifications]);
-
-  const dismissNotification = useCallback((id) => {
-    if (!id) return;
-    setNotifications((current) => {
-      const next = current.filter((n) => n.id !== id);
-      if (next.length === current.length) return current;
-      notificationsRef.current = next;
-      persistNotifications(next).catch(() => {});
-      return next;
-    });
-  }, [persistNotifications]);
-
-  const clearAllNotifications = useCallback(async () => {
-    setNotifications([]);
-    notificationsRef.current = [];
-    await persistNotifications([]);
   }, [persistNotifications]);
 
   const resetNotificationState = useCallback(async () => {
@@ -477,11 +456,9 @@ export function NotificationProvider({ children }) {
     markAllAsRead,
     completeNotification,
     markNotificationViewed,
-    dismissNotification,
     refreshNotifications,
     addSystemNotification,
     resetNotificationState,
-    clearAllNotifications,
     checkOSPermission,
     lastReceivedAt,
   }), [
@@ -495,11 +472,9 @@ export function NotificationProvider({ children }) {
     markAllAsRead,
     completeNotification,
     markNotificationViewed,
-    dismissNotification,
     refreshNotifications,
     addSystemNotification,
     resetNotificationState,
-    clearAllNotifications,
     checkOSPermission,
     lastReceivedAt,
   ]);

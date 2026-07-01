@@ -10,7 +10,7 @@ const DEFAULT_REPORT_PREFERENCES = {
 };
 
 export function ProfileProvider({ children }) {
-  const [profile, setProfile]           = useState({ name: 'Driver', vehicle: 'car', rideApp: '' });
+  const [profile, setProfile]           = useState({ name: 'Driver', vehicle: 'car', rideApp: '', platforms: [] });
   const [profileImage, setProfileImage] = useState(null);
   const [reportPreferences, setReportPreferences] = useState(DEFAULT_REPORT_PREFERENCES);
   const profileRef = useRef(profile);
@@ -31,11 +31,17 @@ export function ProfileProvider({ children }) {
         const prof = await AsyncStorage.getItem('rt_profile');
         if (prof && mounted) {
           const parsed = JSON.parse(prof);
+          // Backwards compatibility migration
+          if (parsed.rideApp && (!parsed.platforms || !Array.isArray(parsed.platforms))) {
+            parsed.platforms = [parsed.rideApp];
+          } else if (!parsed.platforms) {
+            parsed.platforms = [];
+          }
           setProfile(prev => {
             const isDefault =
               prev?.name === 'Driver' &&
               prev?.vehicle === 'car' &&
-              !prev?.rideApp;
+              !prev?.rideApp && prev?.platforms?.length === 0;
             // Do not overwrite in-memory updates that happened before hydration completed.
             const next = isDefault ? { ...prev, ...parsed } : prev;
             profileRef.current = next;

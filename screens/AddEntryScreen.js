@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity,
   ScrollView, StyleSheet, Animated, Keyboard,
-  Platform, KeyboardAvoidingView
+  Platform, KeyboardAvoidingView, TouchableWithoutFeedback
 } from 'react-native';
 import { Ionicons, Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -236,7 +236,8 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
   const cats     = type === 'income' ? CATS_INC : (vehicle === 'bike' ? CATS_BIKE : CATS_CAR);
 
   return (
-    <View style={{ flex: 1, backgroundColor: C.bg, paddingTop: insets.top }}>
+    <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
+      <View style={{ flex: 1, backgroundColor: C.bg, paddingTop: insets.top }}>
 
       {/* Toast */}
       <Animated.View style={[s.toast, { opacity: toastOpacity }]} pointerEvents="none">
@@ -408,6 +409,7 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
 
       </KeyboardAvoidingView>
     </View>
+    </TouchableWithoutFeedback>
   );
 }
 

@@ -19,6 +19,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as Sharing from 'expo-sharing';
+import * as Print from 'expo-print';
 import { captureRef } from 'react-native-view-shot';
 import { Feather } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
@@ -49,12 +50,12 @@ const C = {
   border: '#2a2c33',
   primary: '#c0c1ff',
   primaryDeep: '#818cf8',
-  income: '#4ade80',
-  expense: '#f87171',
+  income: '#4de082',
+  expense: '#ffb4ab',
   textPrimary: '#e2e2eb',
   textMuted: '#c7c4d7',
   textDim: '#908fa0',
-  error: '#f87171',
+  error: '#ffb4ab',
 };
 
 const EXPORT_WIDTH = 1080;
@@ -103,6 +104,9 @@ function getDriverType(profile) {
 }
 
 function getPlatform(profile) {
+  if (profile?.platforms && Array.isArray(profile.platforms)) {
+    return profile.platforms.join(', ');
+  }
   const value = profile?.rideApp || profile?.platform || profile?.app;
   return value || '';
 }
@@ -151,9 +155,98 @@ function formatEntryDay(dateString) {
   return parsed.toLocaleString('en', { month: 'short', day: 'numeric' });
 }
 
+function generatePdfHtml(report, profile) {
+  const driverType = profile?.vehicle === 'bike' ? 'Bike Driver' : 'Car Driver';
+  const platform = profile?.platforms && Array.isArray(profile.platforms) 
+    ? profile.platforms.join(', ') 
+    : (profile?.rideApp || profile?.platform || profile?.app || 'None');
+  
+  const generateTableRows = (entries, type) => {
+    if (!entries || entries.length === 0) {
+      return `<tr><td colspan="4" class="empty-state">No ${type} entries this month</td></tr>`;
+    }
+    return entries.map(e => `
+      <tr>
+        <td>${formatEntryDay(e.date)}</td>
+        <td>${e.category || 'None'}</td>
+        <td>${e.note || ''}</td>
+        <td class="amount ${type === 'income' ? 'text-income' : 'text-expense'}">
+          ${type === 'expense' ? '-' : ''}Rs ${fmt(e.amount)}
+        </td>
+      </tr>
+    `).join('');
+  };
+
+  const incomeEntries = (report.entries || []).filter(e => e.type === 'income');
+  const expenseEntries = (report.entries || []).filter(e => e.type === 'expense');
+
+  return `
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+      <meta charset="UTF-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1.0">
+      <title>RideXpense Monthly Report</title>
+      <style>
+        :root {
+          --bg: #111319; --surface: #1e1f26; --surface-high: #282a30;
+          --primary: #c0c1ff; --income: #4de082; --expense: #ffb4ab;
+          --text: #e2e2eb; --text-muted: #c7c4d7; --text-dim: #908fa0;
+        }
+        body { margin: 0; padding: 40px; background-color: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+        .header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid var(--surface-high); padding-bottom: 20px; margin-bottom: 30px; }
+        .title { font-size: 32px; font-weight: 800; margin: 0; color: var(--primary); }
+        .subtitle { font-size: 16px; color: var(--text-muted); margin-top: 4px; }
+        .meta-info { text-align: right; font-size: 14px; color: var(--text-muted); }
+        .summary-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 32px; }
+        .summary-card { background-color: var(--surface); border: 1px solid var(--surface-high); border-radius: 12px; padding: 16px; }
+        .summary-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-dim); margin-bottom: 8px; }
+        .summary-value { font-size: 24px; font-weight: 700; }
+        .text-income { color: var(--income); } .text-expense { color: var(--expense); } .text-primary { color: var(--primary); }
+        .section-title { font-size: 18px; font-weight: 600; margin-top: 32px; margin-bottom: 16px; color: var(--text); border-bottom: 1px solid var(--surface-high); padding-bottom: 8px; }
+        table { width: 100%; border-collapse: collapse; margin-bottom: 32px; background-color: var(--surface); border-radius: 12px; overflow: hidden; }
+        th, td { padding: 12px 16px; text-align: left; border-bottom: 1px solid var(--surface-high); }
+        th { font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-dim); background-color: var(--surface-high); }
+        td { font-size: 14px; }
+        .amount { text-align: right; font-weight: 600; }
+        .empty-state { text-align: center; color: var(--text-dim); padding: 24px; }
+        .footer { margin-top: 48px; text-align: center; color: var(--text-dim); font-size: 12px; }
+      </style>
+    </head>
+    <body>
+      <div class="header">
+        <div><h1 class="title">RideXpense</h1><div class="subtitle">Because Every Drop of Fuel Counts.</div></div>
+        <div class="meta-info">
+          <div style="font-size: 18px; font-weight: 600; color: #fff; margin-bottom: 4px;">${report.monthLabel}</div>
+          <div>${profile?.name || 'Driver'}</div>
+          <div>${driverType} &bull; ${platform}</div>
+        </div>
+      </div>
+      <div class="summary-grid">
+        <div class="summary-card"><div class="summary-label">Revenue</div><div class="summary-value text-income">Rs ${fmt(report.totalIncome)}</div></div>
+        <div class="summary-card"><div class="summary-label">Expenses</div><div class="summary-value text-expense">Rs ${fmt(report.totalExpenses)}</div></div>
+        <div class="summary-card"><div class="summary-label">Net Profit</div><div class="summary-value ${report.netSavings >= 0 ? 'text-income' : 'text-expense'}">Rs ${fmt(report.netSavings)}</div></div>
+        <div class="summary-card"><div class="summary-label">Entries</div><div class="summary-value text-primary">${report.entryCount || 0}</div></div>
+      </div>
+      <div class="section-title">Income Entries</div>
+      <table>
+        <thead><tr><th width="20%">Date</th><th width="30%">Category</th><th width="30%">Note</th><th width="20%" class="amount">Amount</th></tr></thead>
+        <tbody>${generateTableRows(incomeEntries, 'income')}</tbody>
+      </table>
+      <div class="section-title">Expense Entries</div>
+      <table>
+        <thead><tr><th width="20%">Date</th><th width="30%">Category</th><th width="30%">Note</th><th width="20%" class="amount">Amount</th></tr></thead>
+        <tbody>${generateTableRows(expenseEntries, 'expense')}</tbody>
+      </table>
+      <div class="footer">Generated securely by RideXpense &bull; ${new Date().toLocaleString()}</div>
+    </body>
+    </html>
+  `;
+}
+
 function getReportImageHeight(report) {
-  const expenseRows = Math.max(1, report.expenseRows.length);
-  const incomeRows = Math.max(1, report.incomeRows.length);
+  const expenseRows = Math.max(1, report?.expenseRows?.length || 0);
+  const incomeRows = Math.max(1, report?.incomeRows?.length || 0);
   return 1690 + (expenseRows + incomeRows) * 120;
 }
 
@@ -565,11 +658,15 @@ export default function ExportScreen({ navigation, route }) {
   );
   const [showMonthPicker, setShowMonthPicker] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [showClearModal, setShowClearModal] = useState(false);
   const [exportHistory, setExportHistory] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSharing, setIsSharing] = useState(false);
   const [renderReportImage, setRenderReportImage] = useState(false);
+  const [reportType, setReportType] = useState('pdf');
   const contentOpacity = useRef(new Animated.Value(0)).current;
+
+
   const loadingTimer = useRef(null);
   const exportSvgRef = useRef(null);
   const exportCacheRef = useRef(null);
@@ -628,17 +725,36 @@ export default function ExportScreen({ navigation, route }) {
     });
   }, []);
 
-  const addHistoryEntry = async (monthLabel, actionType, status) => {
+  const addHistoryEntry = useCallback((monthLabel, actionType, status, uri = '') => {
+    const uniqueId = `report_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
     const newEntry = {
-      id: Date.now().toString(),
+      id: uniqueId,
       date: new Date().toISOString(),
       monthLabel,
       actionType,
-      status
+      status,
+      uri
     };
-    const nextHistory = [newEntry, ...exportHistory];
-    setExportHistory(nextHistory);
-    await AsyncStorage.setItem('@rt_export_history', JSON.stringify(nextHistory));
+    
+    setExportHistory(prevHistory => {
+      const nextHistory = [newEntry, ...prevHistory];
+      AsyncStorage.setItem('@rt_export_history', JSON.stringify(nextHistory)).catch(() => {});
+      return nextHistory;
+    });
+  }, []);
+
+  const clearHistory = () => {
+    setShowClearModal(true);
+  };
+
+  const handleClearConfirm = async () => {
+    try {
+      setExportHistory([]);
+      await AsyncStorage.removeItem('@rt_export_history');
+      setShowClearModal(false);
+    } catch (e) {
+      console.warn(e);
+    }
   };
 
   useFocusEffect(useCallback(() => {
@@ -814,16 +930,10 @@ export default function ExportScreen({ navigation, route }) {
         mimeType: 'image/jpeg',
         UTI: 'public.jpeg',
       });
-      await addHistoryEntry(report.monthLabel, 'Shared Report', 'Success');
+      
+      await addHistoryEntry(report.monthLabel, 'JPG', 'Success', result.uri);
 
       const now = new Date();
-      if (notificationsEnabled) {
-        triggerPushNotification(
-          'Report Generated Successfully',
-          `Your report for ${report.monthLabel} was generated and shared.`,
-          { actionTarget: 'ExportCenter' }
-        );
-      }
 
       addSystemNotification({
         id: `export-success-${now.getTime()}`,
@@ -832,10 +942,9 @@ export default function ExportScreen({ navigation, route }) {
         title: 'Report Generated Successfully',
         message: `Your report for ${report.monthLabel} was generated and shared.`,
         createdAt: now.toISOString(),
-        read: false,
-        status: 'active',
-        actionTarget: 'ExportCenter',
-        ctaLabel: 'Open Export Center',
+        read: true,
+        status: 'history',
+        ctaLabel: null,
         metadata: { type: 'export', timestamp: now.toISOString() },
       }).catch(() => {});
     } catch (error) {
@@ -845,6 +954,46 @@ export default function ExportScreen({ navigation, route }) {
       setIsSharing(false);
     }
   }, [ensureReportImage]);
+
+  const handleExportPdf = useCallback(async () => {
+    try {
+      setIsSharing(true);
+      const html = generatePdfHtml(report, profile);
+      const { uri } = await Print.printToFileAsync({
+        html,
+        base64: false
+      });
+      const canShare = await Sharing.isAvailableAsync();
+      if (!canShare) {
+        throw new Error('Native sharing is not available on this device');
+      }
+      await Sharing.shareAsync(uri, {
+        dialogTitle: `Share ${report.monthLabel} PDF Report`,
+        mimeType: 'application/pdf',
+        UTI: 'com.adobe.pdf',
+      });
+      
+      await addHistoryEntry(report.monthLabel, 'PDF', 'Success', uri);
+
+      const now = new Date();
+      addSystemNotification({
+        id: `export-success-${now.getTime()}`,
+        type: 'system',
+        subtype: 'export-success',
+        title: 'Report Generated Successfully',
+        message: `Your PDF report for ${report.monthLabel} was generated and shared.`,
+        createdAt: now.toISOString(),
+        read: true,
+        status: 'history',
+        ctaLabel: null,
+        metadata: { type: 'export', timestamp: now.toISOString() },
+      }).catch(() => {});
+    } catch (error) {
+      Alert.alert('PDF Export failed', error?.message || 'Unable to generate PDF right now.');
+    } finally {
+      setIsSharing(false);
+    }
+  }, [profile, report, addSystemNotification, addHistoryEntry]);
 
   return (
     <SafeAreaView style={s.safeArea}>
@@ -906,19 +1055,19 @@ export default function ExportScreen({ navigation, route }) {
                   />
 
                   <View style={s.metricGrid}>
-                    <MetricCard label="Total Income" value={`Rs ${fmt(report.totalIncome)}`} color={C.income} icon="trending-up" />
-                    <MetricCard label="Total Expenses" value={`Rs ${fmt(report.totalExpenses)}`} color={C.expense} icon="trending-down" />
+                    <MetricCard label="Revenue" value={`Rs ${fmt(report.totalIncome)}`} color={C.income} icon="trending-up" />
+                    <MetricCard label="Expenses" value={`Rs ${fmt(report.totalExpenses)}`} color={C.expense} icon="trending-down" />
                     <MetricCard 
-                      label="Net Savings" 
+                      label="Net Profit" 
                       value={`Rs ${fmt(report.netSavings)}`} 
-                      color={report.netSavings > 0 ? C.income : (report.netSavings < 0 ? C.error : C.primary)} 
+                      color={report.netSavings >= 0 ? C.income : C.error} 
                       icon="pie-chart" 
                     />
                     <MetricCard
-                      label={report.lossAmount > 0 ? 'Loss' : 'Savings Rate'}
-                      value={report.lossAmount > 0 ? `Rs ${fmt(report.lossAmount)}` : `${report.savingsRate}%`}
-                      color={report.netSavings > 0 ? C.income : (report.netSavings < 0 ? C.error : C.primary)}
-                      icon={report.lossAmount > 0 ? 'alert-triangle' : 'percent'}
+                      label="Profit Margin %"
+                      value={`${report.savingsRate}%`}
+                      color={report.netSavings >= 0 ? C.income : C.error}
+                      icon="percent"
                     />
                   </View>
 
@@ -928,39 +1077,56 @@ export default function ExportScreen({ navigation, route }) {
                       <Text style={s.detailValue}>{report.entryCount}</Text>
                     </View>
                     <View style={s.detailRow}>
-                      <Text style={s.detailLabel}>Highest Expense Category</Text>
-                      <Text style={s.detailValue}>{report.highestExpenseCategory}</Text>
-                    </View>
-                    <View style={s.detailRow}>
-                      <Text style={s.detailLabel}>Highest Income Category</Text>
-                      <Text style={s.detailValue}>{report.highestIncomeCategory}</Text>
-                    </View>
-                    <View style={s.detailRow}>
-                      <Text style={s.detailLabel}>Best Earning Day</Text>
-                      <Text style={s.detailValue}>{report.bestEarningDay}</Text>
-                    </View>
-                    <View style={s.detailRow}>
-                      <Text style={s.detailLabel}>Highest Expense Day</Text>
-                      <Text style={s.detailValue}>{report.highestExpenseDay}</Text>
+                      <Text style={s.detailLabel}>Platforms Used</Text>
+                      <Text style={s.detailValue}>{getPlatform(profile) || 'None'}</Text>
                     </View>
                   </View>
                 </View>
 
-                <BreakdownCharts incomeRows={report.incomeRows} expenseRows={report.expenseRows} />
+
 
                 <View style={s.footerCard}>
                   <Text style={s.footerMonth}>Generated: {report.monthLabel}</Text>
                   <Text style={s.footerTitle}>RideXpense Monthly Ledger</Text>
                 </View>
 
+                <View style={s.reportTypeContainer}>
+                  <Text style={s.sectionEyebrow}>Report Type</Text>
+                  <View style={s.typeCards}>
+                    <TouchableOpacity 
+                      activeOpacity={0.88}
+                      style={[s.typeCard, reportType === 'pdf' && s.typeCardSelected]}
+                      onPress={() => setReportType('pdf')}
+                    >
+                      <Feather name="file-text" size={24} color={reportType === 'pdf' ? C.primary : C.textDim} />
+                      <Text style={[s.typeCardTitle, reportType === 'pdf' && { color: C.primary }]}>PDF</Text>
+                      <Text style={s.typeCardSub}>Detailed Report</Text>
+                    </TouchableOpacity>
+                    
+                    <TouchableOpacity 
+                      activeOpacity={0.88}
+                      style={[s.typeCard, reportType === 'jpg' && s.typeCardSelected]}
+                      onPress={() => setReportType('jpg')}
+                    >
+                      <Feather name="image" size={24} color={reportType === 'jpg' ? C.primary : C.textDim} />
+                      <Text style={[s.typeCardTitle, reportType === 'jpg' && { color: C.primary }]}>JPG</Text>
+                      <Text style={s.typeCardSub}>Summary Slide</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+
                 <View style={s.actions}>
-                  <TouchableOpacity activeOpacity={0.88} style={s.primaryButton} onPress={handleShareReport} disabled={isSharing}>
-                    <Feather name="share-2" size={18} color="#0d0096" />
-                    <Text style={s.primaryButtonText}>{isSharing ? 'Preparing...' : 'Share Report'}</Text>
+                  <TouchableOpacity activeOpacity={0.88} style={s.primaryButton} onPress={() => {
+                    if (reportType === 'pdf') handleExportPdf();
+                    else handleShareReport();
+                  }} disabled={isSharing}>
+                    <Feather name={reportType === 'pdf' ? "file-text" : "image"} size={18} color="#0d0096" />
+                    <Text style={s.primaryButtonText}>{isSharing ? 'Generating...' : 'Generate Report'}</Text>
                   </TouchableOpacity>
+
                   <TouchableHighlight
                     underlayColor="rgba(255,255,255,0.15)"
-                    style={s.secondaryButton}
+                    style={[s.secondaryButton, { marginTop: 12 }]}
                     onPress={() => {
                       historyPanY.setValue(0);
                       setShowHistoryModal(true);
@@ -996,9 +1162,16 @@ export default function ExportScreen({ navigation, route }) {
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                 <Text style={s.historyModalTitle}>Report History</Text>
-                <TouchableOpacity style={s.historyModalCloseBtn} onPress={() => setShowHistoryModal(false)}>
-                  <Feather name="x" size={20} color={C.textPrimary} />
-                </TouchableOpacity>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
+                  {exportHistory.length > 0 && (
+                    <TouchableOpacity onPress={clearHistory} hitSlop={10} style={{ padding: 4 }}>
+                      <Text style={{ color: C.error, fontSize: 13, fontWeight: '700' }}>Clear</Text>
+                    </TouchableOpacity>
+                  )}
+                  <TouchableOpacity style={s.historyModalCloseBtn} onPress={() => setShowHistoryModal(false)}>
+                    <Feather name="x" size={20} color={C.textPrimary} />
+                  </TouchableOpacity>
+                </View>
               </View>
             </View>
             <ScrollView style={s.historyModalScroll} contentContainerStyle={s.historyModalContent}>
@@ -1008,22 +1181,23 @@ export default function ExportScreen({ navigation, route }) {
                   <Text style={s.historyEmptyText}>No export history yet.</Text>
                 </View>
               ) : (
-                <View style={s.historyTable}>
-                  <View style={s.historyTableHeader}>
-                    <Text style={[s.historyHeaderCell, { flex: 1.2 }]}>Date</Text>
-                    <Text style={[s.historyHeaderCell, { flex: 1 }]}>Month</Text>
-                    <Text style={[s.historyHeaderCell, { flex: 1.2 }]}>Action</Text>
-                    <Text style={[s.historyHeaderCell, { width: 60, textAlign: 'right' }]}>Status</Text>
-                  </View>
+                <View style={s.historyListWrap}>
                   {exportHistory.map((item) => {
                     const d = new Date(item.date);
-                    const formattedDate = `${d.getDate()} ${getMonthName(d.getFullYear(), d.getMonth()).substring(0,3)} ${d.getFullYear()}`;
+                    const formattedDate = `${d.getDate()} ${getMonthName(d.getFullYear(), d.getMonth())} ${d.getFullYear()}`;
+                    const isPdf = item.actionType === 'PDF';
                     return (
-                      <View key={item.id} style={s.historyTableRow}>
-                        <Text style={[s.historyCell, { flex: 1.2 }]} numberOfLines={1}>{formattedDate}</Text>
-                        <Text style={[s.historyCell, { flex: 1, color: C.primary }]} numberOfLines={1}>{item.monthLabel}</Text>
-                        <Text style={[s.historyCell, { flex: 1.2 }]} numberOfLines={1}>{item.actionType}</Text>
-                        <Text style={[s.historyCell, { width: 60, textAlign: 'right', color: item.status === 'Success' ? C.income : C.error }]} numberOfLines={1}>{item.status}</Text>
+                      <View key={item.id} style={s.historyCard}>
+                        <View style={s.historyCardLeft}>
+                          <Text style={s.historyCardTitle}>{item.monthLabel} {isPdf ? 'Detailed Report' : 'Summary Report'}</Text>
+                          <Text style={s.historyCardType}>{item.actionType}</Text>
+                          <Text style={s.historyCardDate}>Generated {formattedDate}</Text>
+                        </View>
+                        <View style={s.historyCardRight}>
+                           <View style={[s.historyStatusPill, { backgroundColor: item.status === 'Success' ? `${C.income}15` : `${C.error}15` }]}>
+                             <Text style={[s.historyStatusText, { color: item.status === 'Success' ? C.income : C.error }]}>{item.status}</Text>
+                           </View>
+                        </View>
                       </View>
                     );
                   })}
@@ -1032,6 +1206,31 @@ export default function ExportScreen({ navigation, route }) {
             </ScrollView>
           </SafeAreaView>
         </Animated.View>
+      </Modal>
+
+      {/* Clear All Confirmation Modal */}
+      <Modal visible={showClearModal} transparent animationType="fade">
+        <Pressable style={s.modalOverlay} onPress={() => setShowClearModal(false)}>
+          <Pressable style={s.modalCard} onPress={e => e.stopPropagation()}>
+            <Text style={[s.modalTitle, { color: C.error }]}>Clear History?</Text>
+            <Text style={s.modalSub}>This will permanently delete all stored report generation history.</Text>
+            
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
+              <TouchableOpacity
+                style={[s.modalBtn, { backgroundColor: '#282a30', flex: 1 }]}
+                onPress={() => setShowClearModal(false)}
+              >
+                <Text style={{ color: C.textMuted, fontWeight: '600' }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[s.modalBtn, { backgroundColor: C.error, flex: 1 }]}
+                onPress={handleClearConfirm}
+              >
+                <Text style={{ color: '#5c0006', fontWeight: '700' }}>Clear All</Text>
+              </TouchableOpacity>
+            </View>
+          </Pressable>
+        </Pressable>
       </Modal>
 
       {renderReportImage ? (
@@ -1330,37 +1529,80 @@ const s = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
   },
-  historyTable: {
-    borderRadius: 16,
+  historyListWrap: {
+    gap: 16,
+  },
+  historyCard: {
     backgroundColor: C.surface,
     borderWidth: 1,
     borderColor: C.border,
-    overflow: 'hidden',
-  },
-  historyTableHeader: {
-    flexDirection: 'row',
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    backgroundColor: 'rgba(255,255,255,0.03)',
-    borderBottomWidth: 1,
-    borderBottomColor: C.border,
-  },
-  historyHeaderCell: {
-    color: C.textMuted,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  historyTableRow: {
+    borderRadius: 20,
+    padding: 18,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.02)',
+    justifyContent: 'space-between',
   },
-  historyCell: {
+  historyCardLeft: {
+    flex: 1,
+    paddingRight: 16,
+  },
+  historyCardTitle: {
     color: C.textPrimary,
+    fontSize: 16,
+    fontWeight: '800',
+    marginBottom: 4,
+  },
+  historyCardType: {
+    color: C.primary,
+    fontSize: 14,
+    fontWeight: '600',
+    marginBottom: 6,
+  },
+  historyCardDate: {
+    color: C.textDim,
     fontSize: 12,
+    fontWeight: '500',
+  },
+  historyCardRight: {
+    alignItems: 'flex-end',
+  },
+  historyStatusPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  historyStatusText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalCard: {
+    backgroundColor: C.surface,
+    borderRadius: 20,
+    padding: 24,
+    width: '85%',
+  },
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: C.primary,
+    marginBottom: 8,
+  },
+  modalSub: {
+    fontSize: 14,
+    color: C.textMuted,
+    marginBottom: 16,
+    lineHeight: 20,
+  },
+  modalBtn: {
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
   },
   emptyState: {
     minHeight: 520,
@@ -1417,4 +1659,10 @@ const s = StyleSheet.create({
     zIndex: -100,
   },
   skeletonBlock: { backgroundColor: '#262830', borderRadius: 12 },
+  sectionEyebrow: { color: C.textDim, fontSize: 13, fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase', marginBottom: 12, marginTop: 16 },
+  typeCards: { flexDirection: 'row', gap: 12 },
+  typeCard: { flex: 1, padding: 16, borderRadius: 20, backgroundColor: C.surfaceLow, borderWidth: 2, borderColor: C.border, alignItems: 'flex-start' },
+  typeCardSelected: { borderColor: C.primary, backgroundColor: 'rgba(192,193,255,0.08)' },
+  typeCardTitle: { marginTop: 12, fontSize: 16, fontWeight: '800', color: C.textPrimary },
+  typeCardSub: { marginTop: 4, fontSize: 12, color: C.textMuted },
 });

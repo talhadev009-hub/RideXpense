@@ -318,18 +318,7 @@ function buildInsightNotifications(entries, now) {
   const previousSavings = previousTotals.income - previousTotals.expense;
   const currentFuel = sumCategory(currentEntries, 'expense', ['Fuel', 'Petrol']);
   const previousFuel = sumCategory(previousEntries, 'expense', ['Fuel', 'Petrol']);
-  const previousExpenseWindow = recentMonths
-    .map(({ month, year }) => calculateTotals(getMonthEntries(entries, month, year)).expense)
-    .filter((value) => value > 0);
-  const previousIncomeWindow = recentMonths
-    .map(({ month, year }) => calculateTotals(getMonthEntries(entries, month, year)).income)
-    .filter((value) => value > 0);
-  const averageRecentExpense = previousExpenseWindow.length
-    ? previousExpenseWindow.reduce((sum, value) => sum + value, 0) / previousExpenseWindow.length
-    : 0;
-  const currentMonthKey = getMonthKey(currentYear, currentMonth);
-  const previousMonthKey = getMonthKey(previous.year, previous.month);
-  const previousMonthName = getMonthName(previous.year, previous.month);
+
   const candidates = [];
 
   const uniqueDays = new Set(entries.filter(e => typeof e?.date === 'string').map(e => e.date.substring(0, 10)));
@@ -348,6 +337,34 @@ function buildInsightNotifications(entries, now) {
       metadata: { milestone: '7-days' },
     });
   }
+
+  const hasMeaningfulData = (monthEntries) => {
+    const uniqueMonthDays = new Set(monthEntries.map(e => e.date.substring(0, 10)));
+    return monthEntries.length >= 5 && uniqueMonthDays.size >= 5;
+  };
+
+  const meets15DayRule = () => {
+    const currentUniqueDays = new Set(currentEntries.map(e => e.date.substring(0, 10)));
+    return currentUniqueDays.size >= 15 && hasMeaningfulData(previousEntries) && hasMeaningfulData(currentEntries);
+  };
+
+  // Skip generating analytics comparisons if validation fails
+  if (!meets15DayRule()) {
+    return candidates;
+  }
+  const previousExpenseWindow = recentMonths
+    .map(({ month, year }) => calculateTotals(getMonthEntries(entries, month, year)).expense)
+    .filter((value) => value > 0);
+  const previousIncomeWindow = recentMonths
+    .map(({ month, year }) => calculateTotals(getMonthEntries(entries, month, year)).income)
+    .filter((value) => value > 0);
+  const averageRecentExpense = previousExpenseWindow.length
+    ? previousExpenseWindow.reduce((sum, value) => sum + value, 0) / previousExpenseWindow.length
+    : 0;
+  const currentMonthKey = getMonthKey(currentYear, currentMonth);
+  const previousMonthKey = getMonthKey(previous.year, previous.month);
+  const previousMonthName = getMonthName(previous.year, previous.month);
+
 
   const hasPreviousData = previousEntries.length > 0;
   if (hasPreviousData && currentEntries.length > 0) {

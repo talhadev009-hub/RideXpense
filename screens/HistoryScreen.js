@@ -253,20 +253,20 @@ export default function HistoryScreen({ navigation }) {
 
             {/* Summary cards */}
             <View style={s.summaryRow}>
-              <View style={s.summaryCard}>
+              <Pressable delayPressIn={75} style={({ pressed }) => [s.summaryCard, pressed && { backgroundColor: 'rgba(74, 222, 128, 0.15)' }]}>
                 <Text style={s.summaryLabel}>INCOME</Text>
                 <View style={{ flexDirection:'row', alignItems:'baseline', gap:2, marginTop:8 }}>
                   <Text style={[s.summaryCurrency, { color:C.tertiary }]}>Rs </Text>
                   <Text style={[s.summaryVal, { color:C.tertiary }]}>{Math.round(inc).toLocaleString('en')}</Text>
                 </View>
-              </View>
-              <View style={s.summaryCard}>
+              </Pressable>
+              <Pressable delayPressIn={75} style={({ pressed }) => [s.summaryCard, pressed && { backgroundColor: 'rgba(244, 63, 94, 0.15)' }]}>
                 <Text style={s.summaryLabel}>EXPENSE</Text>
                 <View style={{ flexDirection:'row', alignItems:'baseline', gap:2, marginTop:8 }}>
                   <Text style={[s.summaryCurrency, { color:C.error }]}>-Rs </Text>
                   <Text style={[s.summaryVal, { color:C.error }]}>{Math.round(exp).toLocaleString('en')}</Text>
                 </View>
-              </View>
+              </Pressable>
             </View>
           </>
         }
@@ -280,7 +280,7 @@ export default function HistoryScreen({ navigation }) {
           const isInc = e.type==='income';
           return (
             <View style={s.entryCard}>
-              <View style={[s.iconWrap, { backgroundColor: isInc ? '#0267b840' : '#93000a40' }]}>
+              <View style={[s.iconWrap, { backgroundColor: isInc ? `${C.tertiary}25` : `${C.error}25` }]}>
                 <MaterialCommunityIcons
                   name={CAT_ICONS[e.category] || 'dots-horizontal'}
                   size={22}
@@ -345,18 +345,20 @@ const s = StyleSheet.create({
   monthArrowBtn: { padding:8, borderRadius:999 },
   monthLabel: { fontSize:16, fontWeight:'600', color:C.primary },
   // Summary
-  summaryRow: { flexDirection:'row', gap:12, marginBottom:16 },
-  summaryCard: { flex:1, backgroundColor:'#282a30', borderRadius:18, padding:16 },
-  summaryLabel: { fontSize:10, fontWeight:'500', color:'#c7c4d7', letterSpacing:0.5, textTransform:'uppercase' },
-  summaryCurrency: { fontSize:14, fontWeight:'600' },
-  summaryVal: { fontSize:24, fontWeight:'700', letterSpacing:-0.5 },
+  // Summary
+  summaryRow: { flexDirection:'row', gap:16, marginBottom:24 },
+  summaryCard: { flex:1, backgroundColor:'#282a30', borderRadius:24, padding:24, borderWidth:1, borderColor:'#33343b' },
+  summaryLabel: { fontSize:11, fontWeight:'600', color:'#c7c4d7', letterSpacing:0.5, textTransform:'uppercase' },
+  summaryCurrency: { fontSize:15, fontWeight:'600' },
+  summaryVal: { fontSize:26, fontWeight:'800', letterSpacing:-0.5 },
   // List
-  listWrap: { gap:8 },
-  entryCard: { backgroundColor:'#282a30', borderRadius:18, padding:14, flexDirection:'row', alignItems:'center', gap:12 },
-  iconWrap: { width:48, height:48, borderRadius:14, alignItems:'center', justifyContent:'center' },
-  entryTitle: { fontSize:15, fontWeight:'600', color:'#e2e2eb' },
-  entrySub: { fontSize:12, color:'#818cf8', fontWeight:'500', marginTop:3 },
-  entryAmt: { fontSize:16, fontWeight:'700', letterSpacing:-0.3 },
+  // List
+  listWrap: { gap: 16 },
+  entryCard: { backgroundColor: '#282a30', borderRadius: 18, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 8 },
+  iconWrap: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  entryTitle: { fontSize: 15, fontWeight: '500', color: '#e2e2eb', marginBottom: 2 },
+  entrySub: { fontSize: 12, color: '#818cf8', fontWeight: '500' },
+  entryAmt: { fontSize: 15, fontWeight: '700', letterSpacing: -0.3 },
   // Empty state
   emptyWrap: { alignItems:'center', paddingVertical:48, gap:12 },
   emptyText: { color:'#908fa0', fontSize:14 },

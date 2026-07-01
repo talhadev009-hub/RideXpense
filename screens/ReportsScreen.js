@@ -903,6 +903,22 @@ export default function ReportsScreen({ route, navigation }) {
     }
   }, [contentFade, entriesLoading, hasLoadedOnce]);
 
+  const meets15DayRule = useMemo(() => {
+    const currentMonthKey = getMonthKey(curY, curM);
+    const { month: prevM, year: prevY } = shiftMonth(curM, curY, -1);
+    const previousMonthKey = getMonthKey(prevY, prevM);
+    
+    const currentEntries = entries.filter(e => typeof e?.date === 'string' && e.date.startsWith(currentMonthKey));
+    const previousEntries = entries.filter(e => typeof e?.date === 'string' && e.date.startsWith(previousMonthKey));
+    
+    const currentUniqueDays = new Set(currentEntries.map(e => e.date.substring(0, 10)));
+    const previousUniqueDays = new Set(previousEntries.map(e => e.date.substring(0, 10)));
+    
+    return currentUniqueDays.size >= 15 && 
+           currentEntries.length >= 5 && currentUniqueDays.size >= 5 &&
+           previousEntries.length >= 5 && previousUniqueDays.size >= 5;
+  }, [entries, curM, curY]);
+
   const analyticsBase = useMemo(() => {
     const monthMap = new Map();
     const categories = {
@@ -958,8 +974,8 @@ export default function ReportsScreen({ route, navigation }) {
   const selectedAnalytics = analyticsByFilter[filter] || analyticsByFilter['6M'];
   const monthlyStats = selectedAnalytics?.chartData || [];
   const totalNet = selectedAnalytics?.totalNet || 0;
-  const pctChange = selectedAnalytics?.pctChange || 0;
-  const insights = selectedAnalytics?.insights || [];
+  const pctChange = meets15DayRule ? (selectedAnalytics?.pctChange || 0) : 0;
+  const insights = meets15DayRule ? (selectedAnalytics?.insights || []) : [];
   const catLabels = selectedAnalytics?.labels || [];
   const catChips = analyticsBase.categories[catType]?.length
     ? analyticsBase.categories[catType]
@@ -1186,7 +1202,7 @@ export default function ReportsScreen({ route, navigation }) {
                   )}
                 </View>
 
-                {categorySummary.diff !== 0 && (
+                {meets15DayRule && categorySummary.diff !== 0 && (
                   <Animated.Text style={{ fontSize: 11, color: categorySummary.diffColor, fontWeight: '600', marginTop: 8, letterSpacing: 0.4, opacity: catIndicatorFade, transform: [{ scale: catIndicatorFade.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }], textTransform: 'uppercase' }}>
                     ~ {Math.abs(categorySummary.diff)}% {categorySummary.diff > 0 ? 'higher' : 'lower'} than average
                   </Animated.Text>
@@ -1194,27 +1210,29 @@ export default function ReportsScreen({ route, navigation }) {
               </Animated.View>
             </View>
 
-            <View style={{ marginTop: 4, marginBottom: 12, minHeight: 200 }}>
-              <Text style={[st.cardTitle, { marginBottom: 12 }]}>Insights</Text>
-              {renderBelowFold ? insights.map((insight, index) => (
-                <InsightRow
-                  key={`${insight.subtype}-${index}`}
-                  highlighted={false}
-                  index={index}
-                  {...insight}
-                />
-              )) : (
-                [0, 1].map((value) => (
-                  <View key={value} style={st.insightSkeletonCard}>
-                    <SkeletonBlock height={36} width={36} style={{ borderRadius: 18 }} />
-                    <View style={{ flex: 1 }}>
-                      <SkeletonBlock height={14} width="88%" />
-                      <SkeletonBlock height={10} width={90} style={{ marginTop: 10 }} />
+            {meets15DayRule && (
+              <View style={{ marginTop: 4, marginBottom: 12, minHeight: 200 }}>
+                <Text style={[st.cardTitle, { marginBottom: 12 }]}>Insights</Text>
+                {renderBelowFold ? insights.map((insight, index) => (
+                  <InsightRow
+                    key={`${insight.subtype}-${index}`}
+                    highlighted={false}
+                    index={index}
+                    {...insight}
+                  />
+                )) : (
+                  [0, 1].map((value) => (
+                    <View key={value} style={st.insightSkeletonCard}>
+                      <SkeletonBlock height={36} width={36} style={{ borderRadius: 18 }} />
+                      <View style={{ flex: 1 }}>
+                        <SkeletonBlock height={14} width="88%" />
+                        <SkeletonBlock height={10} width={90} style={{ marginTop: 10 }} />
+                      </View>
                     </View>
-                  </View>
-                ))
-              )}
-            </View>
+                  ))
+                )}
+              </View>
+            )}
           </Animated.View>
         )}
       </ScrollView>
