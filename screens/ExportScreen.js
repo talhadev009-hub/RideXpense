@@ -1085,10 +1085,7 @@ export default function ExportScreen({ navigation, route }) {
 
 
 
-                <View style={s.footerCard}>
-                  <Text style={s.footerMonth}>Generated: {report.monthLabel}</Text>
-                  <Text style={s.footerTitle}>RideXpense Monthly Ledger</Text>
-                </View>
+
 
                 <View style={s.reportTypeContainer}>
                   <Text style={s.sectionEyebrow}>Report Type</Text>
@@ -1126,7 +1123,7 @@ export default function ExportScreen({ navigation, route }) {
 
                   <TouchableHighlight
                     underlayColor="rgba(255,255,255,0.15)"
-                    style={[s.secondaryButton, { marginTop: 12 }]}
+                    style={s.secondaryButton}
                     onPress={() => {
                       historyPanY.setValue(0);
                       setShowHistoryModal(true);
@@ -1461,6 +1458,45 @@ const s = StyleSheet.create({
   },
   footerMonth: { color: C.textDim, fontSize: 12, fontWeight: '700' },
   footerTitle: { marginTop: 6, color: C.textPrimary, fontSize: 16, fontWeight: '800' },
+  reportTypeContainer: {
+    marginBottom: 16,
+  },
+  sectionEyebrow: {
+    color: C.primary,
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1,
+    textTransform: 'uppercase',
+    marginBottom: 10,
+    marginLeft: 4,
+  },
+  typeCards: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  typeCard: {
+    flex: 1,
+    borderRadius: 20,
+    padding: 16,
+    backgroundColor: C.surfaceLow,
+    borderWidth: 1,
+    borderColor: C.border,
+  },
+  typeCardSelected: {
+    backgroundColor: 'rgba(129, 140, 248, 0.08)',
+    borderColor: C.primary,
+  },
+  typeCardTitle: {
+    color: C.textPrimary,
+    fontSize: 16,
+    fontWeight: '800',
+    marginTop: 12,
+    marginBottom: 4,
+  },
+  typeCardSub: {
+    color: C.textDim,
+    fontSize: 12,
+  },
   actions: { gap: 10, marginBottom: 4 },
   primaryButton: {
     height: 54,
