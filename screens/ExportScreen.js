@@ -1036,57 +1036,6 @@ export default function ExportScreen({ navigation, route }) {
               </View>
             ) : (
               <>
-                <View style={s.previewCard}>
-                  <View style={s.previewTop}>
-                    <View>
-                      <Text style={s.previewEyebrow}>Monthly Statement</Text>
-                      <Text style={s.previewTitle}>{report.monthLabel}</Text>
-                    </View>
-                    <View style={s.statusPill}>
-                      <Feather name="check-circle" size={14} color={C.income} />
-                      <Text style={s.statusText}>Ready</Text>
-                    </View>
-                  </View>
-
-                  <ProfileSummary
-                    profile={profile}
-                    profileImage={profileImage}
-                    reportPreferences={reportPreferences}
-                  />
-
-                  <View style={s.metricGrid}>
-                    <MetricCard label="Revenue" value={`Rs ${fmt(report.totalIncome)}`} color={C.income} icon="trending-up" />
-                    <MetricCard label="Expenses" value={`Rs ${fmt(report.totalExpenses)}`} color={C.expense} icon="trending-down" />
-                    <MetricCard 
-                      label="Net Profit" 
-                      value={`Rs ${fmt(report.netSavings)}`} 
-                      color={report.netSavings >= 0 ? C.income : C.error} 
-                      icon="pie-chart" 
-                    />
-                    <MetricCard
-                      label="Profit Margin %"
-                      value={`${report.savingsRate}%`}
-                      color={report.netSavings >= 0 ? C.income : C.error}
-                      icon="percent"
-                    />
-                  </View>
-
-                  <View style={s.detailList}>
-                    <View style={s.detailRow}>
-                      <Text style={s.detailLabel}>Total Entries</Text>
-                      <Text style={s.detailValue}>{report.entryCount}</Text>
-                    </View>
-                    <View style={s.detailRow}>
-                      <Text style={s.detailLabel}>Platforms Used</Text>
-                      <Text style={s.detailValue}>{getPlatform(profile) || 'None'}</Text>
-                    </View>
-                  </View>
-                </View>
-
-
-
-
-
                 <View style={s.reportTypeContainer}>
                   <Text style={s.sectionEyebrow}>Report Type</Text>
                   <View style={s.typeCards}>
@@ -1109,6 +1058,46 @@ export default function ExportScreen({ navigation, route }) {
                       <Text style={[s.typeCardTitle, reportType === 'jpg' && { color: C.primary }]}>JPG</Text>
                       <Text style={s.typeCardSub}>Summary Slide</Text>
                     </TouchableOpacity>
+                  </View>
+                </View>
+
+                <View style={s.previewCard}>
+                  <View style={s.previewTop}>
+                    <View>
+                      <Text style={s.previewEyebrow}>Monthly Summary Preview</Text>
+                      <Text style={s.previewTitle}>{report.monthLabel}</Text>
+                    </View>
+                    <View style={s.statusPill}>
+                      <Feather name="check-circle" size={14} color={C.income} />
+                      <Text style={s.statusText}>Ready</Text>
+                    </View>
+                  </View>
+
+                  <View style={[s.detailList, { marginTop: 24 }]}>
+                    <View style={s.detailRow}>
+                      <Text style={s.detailLabel}>Platforms</Text>
+                      <Text style={s.detailValue}>{getPlatform(profile) || 'None'}</Text>
+                    </View>
+                    <View style={s.detailRow}>
+                      <Text style={s.detailLabel}>Income Entries</Text>
+                      <Text style={s.detailValue}>{report.entries.filter(e => e.type === 'income').length}</Text>
+                    </View>
+                    <View style={s.detailRow}>
+                      <Text style={s.detailLabel}>Expense Entries</Text>
+                      <Text style={s.detailValue}>{report.entries.filter(e => e.type === 'expense').length}</Text>
+                    </View>
+                    <View style={s.detailRow}>
+                      <Text style={s.detailLabel}>Total Income</Text>
+                      <Text style={[s.detailValue, { color: C.income }]}>Rs {fmt(report.totalIncome)}</Text>
+                    </View>
+                    <View style={s.detailRow}>
+                      <Text style={s.detailLabel}>Total Expenses</Text>
+                      <Text style={[s.detailValue, { color: C.expense }]}>Rs {fmt(report.totalExpenses)}</Text>
+                    </View>
+                    <View style={[s.detailRow, { borderBottomWidth: 0 }]}>
+                      <Text style={s.detailLabel}>Net Profit</Text>
+                      <Text style={[s.detailValue, { color: report.netSavings >= 0 ? C.income : C.error }]}>Rs {fmt(report.netSavings)}</Text>
+                    </View>
                   </View>
                 </View>
 
