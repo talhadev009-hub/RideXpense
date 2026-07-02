@@ -148,7 +148,9 @@ export default function NotificationsScreen({ navigation }) {
     markAllAsRead,
     markNotificationViewed,
     refreshNotifications,
+    clearAllNotifications,
   } = useNotifications();
+  const [showClearModal, setShowClearModal] = React.useState(false);
   const isScrolling = useRef(false);
   const scrollUnlockTimer = useRef(null);
 
@@ -267,6 +269,11 @@ export default function NotificationsScreen({ navigation }) {
               <Text style={s.markAllText}>Mark all as read</Text>
             </TouchableOpacity>
           )}
+          {notifications.length > 0 && (
+            <TouchableOpacity onPress={() => setShowClearModal(true)} style={[s.headerIconBtn, { width: 36, height: 36, borderColor: 'rgba(255, 180, 171, 0.2)', backgroundColor: 'rgba(255, 180, 171, 0.05)' }]} activeOpacity={0.7}>
+              <Feather name="trash-2" size={16} color={C.error} />
+            </TouchableOpacity>
+          )}
         </View>
       </View>
 
@@ -295,6 +302,34 @@ export default function NotificationsScreen({ navigation }) {
           <Text style={s.loadingText}>Loading notifications...</Text>
         </View>
       )}
+
+      {/* Clear All Confirmation Modal */}
+      <Modal visible={showClearModal} transparent animationType="fade">
+        <Pressable style={s.modalOverlay} onPress={() => setShowClearModal(false)}>
+          <Pressable style={s.modalCard} onPress={e => e.stopPropagation()}>
+            <Text style={[s.modalTitle, { color: C.error }]}>Clear History?</Text>
+            <Text style={s.modalSub}>This will permanently delete all stored notification history.</Text>
+            
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
+              <TouchableOpacity
+                style={[s.modalBtn, { backgroundColor: '#282a30', flex: 1 }]}
+                onPress={() => setShowClearModal(false)}
+              >
+                <Text style={{ color: C.textMuted, fontWeight: '600' }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[s.modalBtn, { backgroundColor: C.error, flex: 1 }]}
+                onPress={async () => {
+                  setShowClearModal(false);
+                  await clearAllNotifications();
+                }}
+              >
+                <Text style={{ color: '#5c0006', fontWeight: '700' }}>Clear All</Text>
+              </TouchableOpacity>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }

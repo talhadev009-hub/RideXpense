@@ -1012,7 +1012,7 @@ export default function ExportScreen({ navigation, route }) {
           <LoadingState />
         ) : (
           <Animated.View style={{ opacity: contentOpacity }}>
-            <TouchableOpacity activeOpacity={0.88} style={s.selectorCard} onPress={() => setShowMonthPicker(true)}>
+            <TouchableOpacity activeOpacity={0.88} style={s.selectorCard} onPress={() => setShowMonthPicker(true)} disabled={isSharing}>
               <View>
                 <Text style={s.selectorLabel}>Reporting Month</Text>
                 <Text style={s.selectorValue}>{formatMonth(month, year)}</Text>
@@ -1041,8 +1041,9 @@ export default function ExportScreen({ navigation, route }) {
                   <View style={s.typeCards}>
                     <TouchableOpacity 
                       activeOpacity={0.88}
-                      style={[s.typeCard, reportType === 'pdf' && s.typeCardSelected]}
+                      style={[s.typeCard, reportType === 'pdf' && s.typeCardSelected, isSharing && { opacity: 0.6 }]}
                       onPress={() => setReportType('pdf')}
+                      disabled={isSharing}
                     >
                       <Feather name="file-text" size={24} color={reportType === 'pdf' ? C.primary : C.textDim} />
                       <Text style={[s.typeCardTitle, reportType === 'pdf' && { color: C.primary }]}>PDF</Text>
@@ -1051,8 +1052,9 @@ export default function ExportScreen({ navigation, route }) {
                     
                     <TouchableOpacity 
                       activeOpacity={0.88}
-                      style={[s.typeCard, reportType === 'jpg' && s.typeCardSelected]}
+                      style={[s.typeCard, reportType === 'jpg' && s.typeCardSelected, isSharing && { opacity: 0.6 }]}
                       onPress={() => setReportType('jpg')}
+                      disabled={isSharing}
                     >
                       <Feather name="image" size={24} color={reportType === 'jpg' ? C.primary : C.textDim} />
                       <Text style={[s.typeCardTitle, reportType === 'jpg' && { color: C.primary }]}>JPG</Text>
@@ -1063,13 +1065,10 @@ export default function ExportScreen({ navigation, route }) {
 
                 <View style={s.previewCard}>
                   <View style={s.previewTop}>
-                    <View>
-                      <Text style={s.previewEyebrow}>Monthly Summary Preview</Text>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.previewEyebrow}>Monthly Snapshot</Text>
                       <Text style={s.previewTitle}>{report.monthLabel}</Text>
-                    </View>
-                    <View style={s.statusPill}>
-                      <Feather name="check-circle" size={14} color={C.income} />
-                      <Text style={s.statusText}>Ready</Text>
+                      <Text style={{ marginTop: 4, color: C.textDim, fontSize: 13, lineHeight: 18 }}>Your monthly earnings and spending at a glance.</Text>
                     </View>
                   </View>
 

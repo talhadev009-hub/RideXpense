@@ -38,6 +38,7 @@ export const NotificationContext = createContext({
   markNotificationViewed: () => {},
   refreshNotifications: async () => {},
   addSystemNotification: async () => {},
+  clearAllNotifications: async () => {},
   resetNotificationState: async () => {},
   checkOSPermission: async () => {},
   lastReceivedAt: null,
@@ -257,6 +258,22 @@ export function NotificationProvider({ children }) {
     });
   }, [persistNotifications]);
 
+  const clearAllNotifications = useCallback(async () => {
+    setNotifications([]);
+    notificationsRef.current = [];
+    persistNotifications([]).catch(() => {});
+    
+    const now = new Date().toISOString();
+    const nextRuntime = {
+      ...runtimeRef.current,
+      lastEvaluatedAt: now,
+      lastDataChangeAt: now,
+    };
+    setRuntime(nextRuntime);
+    runtimeRef.current = nextRuntime;
+    persistRuntime(nextRuntime).catch(() => {});
+  }, [persistNotifications, persistRuntime]);
+
   const addSystemNotification = useCallback(async (notificationInput) => {
     const systemNotification = buildSystemNotification(notificationInput);
     setNotifications((current) => {
@@ -459,6 +476,7 @@ export function NotificationProvider({ children }) {
     refreshNotifications,
     addSystemNotification,
     resetNotificationState,
+    clearAllNotifications,
     checkOSPermission,
     lastReceivedAt,
   }), [
@@ -475,6 +493,7 @@ export function NotificationProvider({ children }) {
     refreshNotifications,
     addSystemNotification,
     resetNotificationState,
+    clearAllNotifications,
     checkOSPermission,
     lastReceivedAt,
   ]);
