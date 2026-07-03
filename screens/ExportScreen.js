@@ -33,6 +33,7 @@ import Svg, {
   Rect,
   Stop,
   Text as SvgText,
+  Path,
 } from 'react-native-svg';
 import MonthYearPickerModal from '../components/MonthYearPickerModal';
 import { MonthContext } from '../context/MonthContext';
@@ -245,9 +246,7 @@ function generatePdfHtml(report, profile) {
 }
 
 function getReportImageHeight(report) {
-  const expenseRows = Math.max(1, report?.expenseRows?.length || 0);
-  const incomeRows = Math.max(1, report?.incomeRows?.length || 0);
-  return 1690 + (expenseRows + incomeRows) * 120;
+  return 1420;
 }
 
 function buildReport(entries, month, year) {
@@ -416,8 +415,8 @@ function BreakdownBarCard({ title, rows, emptyTitle, emptyDescription, accent })
 
       {total > 0 ? (
         <View style={s.breakdownList}>
-          {rows.map((item) => (
-            <View key={item.name} style={s.breakdownRow}>
+          {rows.map((item, index) => (
+            <View key={`${item.name}-${index}`} style={s.breakdownRow}>
               <View style={[s.categoryIcon, { backgroundColor: `${item.color || accent}20` }]}>
                 <Feather name={isIncome ? 'plus' : 'minus'} size={15} color={item.color || accent} />
               </View>
@@ -470,175 +469,261 @@ function BreakdownCharts({ incomeRows, expenseRows }) {
   );
 }
 
-function ReportImageSvg({ svgRef, report, profile, profileImage, reportPreferences }) {
-  const name = profile?.name || 'Driver';
-  const meta = getReportMeta(profile, reportPreferences);
-  const showPhoto = reportPreferences?.showProfilePhoto !== false;
-  const initials = getInitials(name);
-  const reportHeight = getReportImageHeight(report);
-  const expenseSectionY = 660;
-  const rowH = 120;
-  const sectionHeaderH = 150;
-  const expenseSectionH = sectionHeaderH + Math.max(1, report.expenseRows.length) * rowH + 20;
-  const incomeSectionY = expenseSectionY + expenseSectionH + 40;
-  const incomeSectionH = sectionHeaderH + Math.max(1, report.incomeRows.length) * rowH + 20;
-  const statsY = incomeSectionY + incomeSectionH + 40;
-  const footerY = statsY + 400 + 60;
-
-  const renderBreakdownSection = (title, rows, total, y, color) => {
-    const totalLabel = `Total Rs ${fmt(total)}`;
-    return (
-      <G key={title}>
-        <Rect x={88} y={y} width={904} height={sectionHeaderH + Math.max(1, rows.length) * rowH + 20} rx={34} fill="#172235" stroke="#1e293b" strokeWidth={2} />
-        <Rect x={128} y={y + 44} width={8} height={32} rx={4} fill={color} />
-        <SvgText x={152} y={y + 68} fill="#cbd5e1" fontSize={26} fontWeight="900" letterSpacing={1}>
-          {title}
-        </SvgText>
-        <SvgText x={912} y={y + 68} fill={color} fontSize={20} fontWeight="900" textAnchor="end">
-          {totalLabel}
-        </SvgText>
-        {rows.length ? rows.map((item, index) => {
-        const rowY = y + 150 + index * rowH;
-        const trackW = 756;
-        const barW = Math.max(10, Math.round((item.percent / 100) * trackW));
-        return (
-          <G key={`${title}-${item.name}`}>
-            <Rect x={118} y={rowY - 50} width={844} height={100} rx={22} fill="#111827" opacity={0.8} />
-            <Circle cx={148} cy={rowY - 14} r={12} fill={item.color || color} />
-            <SvgText x={180} y={rowY - 6} fill="#e2e8f0" fontSize={22} fontWeight="800">
-              {clipText(item.name, 24)}
-            </SvgText>
-            <SvgText x={780} y={rowY - 6} fill="#f8fafc" fontSize={22} fontWeight="900" textAnchor="end">
-              Rs {fmt(item.value)}
-            </SvgText>
-            <Rect x={816} y={rowY - 30} width={120} height={36} rx={18} fill="#ffffff12" />
-            <SvgText x={876} y={rowY - 6} fill={item.color || color} fontSize={18} fontWeight="900" textAnchor="middle">
-              {item.percent}%
-            </SvgText>
-            <Rect x={180} y={rowY + 22} width={trackW} height={12} rx={6} fill="#ffffff10" />
-            <Rect x={180} y={rowY + 22} width={barW} height={12} rx={6} fill={item.color || color} />
-          </G>
-        );
-        }) : (
-          <SvgText x={540} y={y + 170} fill="#64748b" fontSize={22} fontWeight="800" textAnchor="middle">
-            No records in this section
-          </SvgText>
-        )}
-      </G>
-    );
+function ReportImageSvg({ svgRef, report }) {
+  const reportHeight = 1420;
+  
+  // Tailwind/HTML Colors mapped
+  const c = {
+    bg: '#0f1117',
+    primary: '#272854',
+    secondary: '#60a5fa',
+    tertiary: '#4ade80',
+    error: '#f87171',
+    surfaceHigh: '#1a1d27',
+    surfaceLow: '#151821',
+    textMain: '#ffffff',
+    textMuted: '#94a3b8',
+    outline: '#334155',
   };
 
+  const pad = 40;
+  const gap = 32;
+  const x = 48;
+  const cw = 984; // card width
+  let currentY = 48; // starting Y
+
   return (
-    <View
-      ref={svgRef}
-      style={[s.hiddenReport, { height: reportHeight }]}
-      collapsable={false}
-      pointerEvents="none"
-    >
-      <Svg
-        width={EXPORT_WIDTH}
-        height={reportHeight}
-        viewBox={`0 0 ${EXPORT_WIDTH} ${reportHeight}`}
-      >
-        <Defs>
-        <LinearGradient id="reportBg" x1="0" y1="0" x2="1" y2="1">
-          <Stop offset="0" stopColor="#07111f" />
-          <Stop offset="1" stopColor="#0f1117" />
-        </LinearGradient>
-        <LinearGradient id="reportAccent" x1="0" y1="0" x2="1" y2="0">
-          <Stop offset="0" stopColor="#c0c1ff" stopOpacity="0.24" />
-          <Stop offset="1" stopColor="#818cf8" stopOpacity="0.08" />
-        </LinearGradient>
-      </Defs>
+    <View ref={svgRef} style={[s.hiddenReport, { height: reportHeight }]} collapsable={false} pointerEvents="none">
+      <Svg width={EXPORT_WIDTH} height={reportHeight} viewBox={`0 0 ${EXPORT_WIDTH} ${reportHeight}`}>
+        
+        {/* Base Background */}
+        <Rect width={EXPORT_WIDTH} height={reportHeight} fill={c.bg} />
+        
+        {/* HEADER CARD */}
+        {(() => {
+          const y = currentY;
+          const h = 180;
+          currentY += h + gap;
+          return (
+            <G>
+              <Rect x={x} y={y} width={cw} height={h} rx={24} fill={c.surfaceLow} />
+              
+              <SvgText x={x + pad} y={y + pad + 24} fill={c.textMain} fontSize={36} fontWeight="900" letterSpacing={1}>
+                RideXpense Monthly Summary
+              </SvgText>
+              
+              <SvgText x={x + pad} y={y + pad + 70} fill={c.textMuted} fontSize={22} fontWeight="800" textTransform="uppercase" letterSpacing={2}>
+                {report.monthLabel} Summary
+              </SvgText>
+              
+              <SvgText x={x + pad} y={y + pad + 110} fill={c.textMuted} fontSize={20} fontStyle="italic">
+                Because Every Drop of Fuel Counts.
+              </SvgText>
+              
+              <SvgText x={x + cw - pad - 60} y={y + pad + 12} fill={c.textMuted} fontSize={14} fontWeight="800" textAnchor="middle" letterSpacing={2} textTransform="uppercase">
+                STATUS
+              </SvgText>
+              <Rect x={x + cw - pad - 120} y={y + pad + 24} width={120} height={36} rx={18} fill={c.tertiary} fillOpacity={0.1} stroke={c.tertiary} strokeWidth={1} strokeOpacity={0.2} />
+              <SvgText x={x + cw - pad - 60} y={y + pad + 48} fill={c.tertiary} fontSize={14} fontWeight="800" textAnchor="middle" letterSpacing={1} textTransform="uppercase">
+                GENERATED
+              </SvgText>
+            </G>
+          );
+        })()}
 
-      <Rect width={EXPORT_WIDTH} height={reportHeight} fill="url(#reportBg)" />
-      <Circle cx={930} cy={120} r={220} fill="#818cf8" opacity={0.08} />
-      <Circle cx={110} cy={reportHeight - 110} r={260} fill="#10b981" opacity={0.07} />
+        {/* INCOME CARD */}
+        {(() => {
+          const y = currentY;
+          const h = 180;
+          currentY += h + gap;
+          return (
+            <G>
+              <Rect x={x} y={y} width={cw} height={h} rx={24} fill={c.surfaceHigh} />
+              <Rect x={x} y={y} width={8} height={h} rx={4} fill={c.tertiary} />
+              
+              <SvgText x={x + pad} y={y + pad + 16} fill={c.textMuted} fontSize={18} fontWeight="900" letterSpacing={2} textTransform="uppercase">
+                TOTAL INCOME
+              </SvgText>
+              
+              <SvgText x={x + pad} y={y + pad + 90} fill={c.textMuted} fontSize={32} fontWeight="900" opacity={0.6}>
+                Rs
+              </SvgText>
+              <SvgText x={x + pad + 45} y={y + pad + 92} fill={c.tertiary} fontSize={72} fontWeight="900" letterSpacing={-2}>
+                {fmt(report.totalIncome)}
+              </SvgText>
+            </G>
+          );
+        })()}
 
-      <Rect x={44} y={44} width={992} height={reportHeight - 88} rx={58} fill="#111827" stroke="#334155" strokeWidth={2} />
-      <Rect x={88} y={88} width={904} height={176} rx={38} fill="#172235" stroke="#334155" strokeWidth={2} />
-      <Rect x={88} y={88} width={904} height={176} rx={38} fill="url(#reportAccent)" />
+        {/* EXPENSE & NET PROFIT CARDS */}
+        {(() => {
+          const y = currentY;
+          const h = 160;
+          currentY += h + gap;
+          const colW = (cw - gap) / 2;
+          return (
+            <G>
+              <Rect x={x} y={y} width={colW} height={h} rx={24} fill={c.surfaceHigh} />
+              <Rect x={x} y={y} width={8} height={h} rx={4} fill={c.error} />
+              <SvgText x={x + pad} y={y + pad + 16} fill={c.textMuted} fontSize={16} fontWeight="900" letterSpacing={2} textTransform="uppercase">
+                EXPENSES
+              </SvgText>
+              <SvgText x={x + pad} y={y + pad + 80} fill={c.textMuted} fontSize={24} fontWeight="900" opacity={0.6}>Rs</SvgText>
+              <SvgText x={x + pad + 38} y={y + pad + 82} fill={c.error} fontSize={52} fontWeight="900" letterSpacing={-1}>
+                {fmt(report.totalExpenses)}
+              </SvgText>
 
-      {showPhoto && profileImage ? (
-        <SvgImage href={{ uri: profileImage }} x={124} y={124} width={88} height={88} preserveAspectRatio="xMidYMid slice" />
-      ) : (
-        <>
-          <Circle cx={168} cy={168} r={44} fill="#7c3aed" stroke="#c0c1ff" strokeOpacity={0.28} strokeWidth={2} />
-          <SvgText x={168} y={179} fill="#ffffff" fontSize={34} fontWeight="800" textAnchor="middle">
-            {initials}
-          </SvgText>
-        </>
-      )}
+              <Rect x={x + colW + gap} y={y} width={colW} height={h} rx={24} fill={c.surfaceHigh} />
+              <Rect x={x + colW + gap} y={y} width={8} height={h} rx={4} fill={c.secondary} />
+              <SvgText x={x + colW + gap + pad} y={y + pad + 16} fill={c.textMuted} fontSize={16} fontWeight="900" letterSpacing={2} textTransform="uppercase">
+                NET PROFIT
+              </SvgText>
+              <SvgText x={x + colW + gap + pad} y={y + pad + 80} fill={c.textMuted} fontSize={24} fontWeight="900" opacity={0.6}>Rs</SvgText>
+              <SvgText x={x + colW + gap + pad + 38} y={y + pad + 82} fill={c.secondary} fontSize={52} fontWeight="900" letterSpacing={-1}>
+                {fmt(report.netSavings)}
+              </SvgText>
+            </G>
+          );
+        })()}
 
-      <SvgText x={244} y={154} fill="#e2e2eb" fontSize={36} fontWeight="800">
-        {clipText(name, 28)}
-      </SvgText>
-      {meta ? (
-        <SvgText x={244} y={196} fill="#c7c4d7" fontSize={22} fontWeight="700">
-          {clipText(meta, 40)}
+        {/* ENTRIES CARD */}
+        {(() => {
+          const y = currentY;
+          const h = 140;
+          currentY += h + gap;
+          return (
+            <G>
+              <Rect x={x} y={y} width={cw} height={h} rx={24} fill={c.surfaceLow} />
+              
+              <Rect x={x + pad} y={y + pad} width={60} height={60} rx={16} fill={c.secondary} opacity={0.15} />
+              <Rect x={x + pad + 15} y={y + pad + 15} width={30} height={30} rx={4} stroke={c.secondary} strokeWidth={2.5} fill="transparent" />
+              <Rect x={x + pad + 20} y={y + pad + 27} width={4} height={10} fill={c.secondary} rx={2} />
+              <Rect x={x + pad + 26} y={y + pad + 20} width={4} height={17} fill={c.secondary} rx={2} />
+              <Rect x={x + pad + 32} y={y + pad + 24} width={4} height={13} fill={c.secondary} rx={2} />
+
+              <SvgText x={x + pad + 80} y={y + pad + 28} fill={c.textMain} fontSize={26} fontWeight="800">
+                {report.entryCount} Recorded Entries
+              </SvgText>
+              <SvgText x={x + pad + 80} y={y + pad + 54} fill={c.textMuted} fontSize={16} fontWeight="700" letterSpacing={1}>
+                Income + Expense Transactions
+              </SvgText>
+              
+              {/* Counters */}
+              <Circle cx={x + cw - pad - 60} cy={y + h / 2} r={28} fill={c.bg} />
+              <Circle cx={x + cw - pad - 60} cy={y + h / 2} r={24} fill={c.tertiary} fillOpacity={0.2} stroke={c.tertiary} strokeWidth={2} />
+              <SvgText x={x + cw - pad - 60} y={y + h / 2 + 6} fill={c.tertiary} fontSize={18} fontWeight="900" textAnchor="middle">
+                {report.incomeRows?.length || 0}
+              </SvgText>
+
+              <Circle cx={x + cw - pad - 20} cy={y + h / 2} r={28} fill={c.bg} />
+              <Circle cx={x + cw - pad - 20} cy={y + h / 2} r={24} fill={c.error} fillOpacity={0.2} stroke={c.error} strokeWidth={2} />
+              <SvgText x={x + cw - pad - 20} y={y + h / 2 + 6} fill={c.error} fontSize={18} fontWeight="900" textAnchor="middle">
+                {report.expenseRows?.length || 0}
+              </SvgText>
+            </G>
+          );
+        })()}
+
+        {/* SPENDING CATEGORIES */}
+        {(() => {
+          const y = currentY;
+          const h = 380;
+          currentY += h + gap;
+          return (
+            <G>
+              <Rect x={x} y={y} width={cw} height={h} rx={24} fill={c.surfaceLow} />
+              
+              <Rect x={x + pad} y={y + pad} width={6} height={20} rx={3} fill={c.primary} />
+              <SvgText x={x + pad + 20} y={y + pad + 16} fill={c.textMuted} fontSize={18} fontWeight="900" letterSpacing={2} textTransform="uppercase">
+                SPENDING CATEGORIES
+              </SvgText>
+              
+              {/* Simple SVG Donut Chart */}
+              <G transform={`translate(${x + pad + 150}, ${y + pad + 180}) rotate(-90)`}>
+                <Circle cx={0} cy={0} r={100} fill="transparent" stroke={c.surfaceHigh} strokeWidth={28} />
+                {(() => {
+                  const expenseRows = (report.expenseRows || []).filter(r => r.percent > 0).slice(0, 5);
+                  if (expenseRows.length === 0) return null;
+                  
+                  const C_CIRC = 2 * Math.PI * 100;
+                  let currentOffset = 0;
+                  const chartColors = [c.primary, c.secondary, c.tertiary, c.error, '#fcd34d'];
+                  
+                  return expenseRows.map((item, i) => {
+                    const dash = (item.percent / 100) * C_CIRC;
+                    const strokeDasharray = `${dash} ${C_CIRC}`;
+                    const strokeDashoffset = -currentOffset;
+                    currentOffset += dash;
+                    item.displayColor = chartColors[i % chartColors.length];
+                    
+                    return (
+                      <Circle 
+                        key={`${item.name}-${i}`}
+                        cx={0} cy={0} r={100} 
+                        fill="transparent" 
+                        stroke={item.displayColor} 
+                        strokeWidth={28}
+                        strokeDasharray={strokeDasharray}
+                        strokeDashoffset={strokeDashoffset}
+                        strokeLinecap="round"
+                      />
+                    );
+                  });
+                })()}
+              </G>
+
+              {(() => {
+                const expenseRows = (report.expenseRows || []).filter(r => r.percent > 0).slice(0, 5);
+                if (expenseRows.length > 0) {
+                  return (
+                    <G>
+                      <SvgText x={x + pad + 150} y={y + pad + 165} fill={c.textMuted} fontSize={14} fontWeight="800" textAnchor="middle" textTransform="uppercase" letterSpacing={1}>
+                        Largest Category
+                      </SvgText>
+                      <SvgText x={x + pad + 150} y={y + pad + 195} fill={c.textMain} fontSize={24} fontWeight="900" textAnchor="middle">
+                        {clipText(expenseRows[0].name, 12)}
+                      </SvgText>
+                      <SvgText x={x + pad + 150} y={y + pad + 220} fill={c.secondary} fontSize={18} fontWeight="900" textAnchor="middle">
+                        {expenseRows[0].percent}%
+                      </SvgText>
+                    </G>
+                  );
+                }
+              })()}
+              
+              {/* Legend */}
+              {(() => {
+                const expenseRows = (report.expenseRows || []).filter(r => r.percent > 0).slice(0, 5);
+                if (expenseRows.length === 0) {
+                  return (
+                    <SvgText x={x + pad + 400} y={y + pad + 180} fill={c.textMuted} fontSize={18} fontWeight="700">
+                      No spending data available.
+                    </SvgText>
+                  );
+                }
+                return expenseRows.map((item, index) => {
+                  const legY = y + pad + 90 + index * 40;
+                  return (
+                    <G key={`${item.name}-${index}`}>
+                      <Circle cx={x + pad + 400} cy={legY - 6} r={8} fill={item.displayColor || c.primary} />
+                      <SvgText x={x + pad + 424} y={legY} fill={c.textMain} fontSize={20} fontWeight="700">
+                        {clipText(item.name, 18)}
+                      </SvgText>
+                      <SvgText x={x + pad + 850} y={legY} fill={c.textMain} fontSize={20} fontWeight="900" textAnchor="end">
+                        {item.percent}%
+                      </SvgText>
+                    </G>
+                  );
+                });
+              })()}
+            </G>
+          );
+        })()}
+
+        {/* FOOTER */}
+        <SvgText x={EXPORT_WIDTH / 2} y={reportHeight - 40} fill={c.textMuted} fontSize={16} fontWeight="800" textAnchor="middle" letterSpacing={2} textTransform="uppercase" opacity={0.6}>
+          Generated on {new Date().toLocaleString('en', { month: 'long', day: 'numeric', year: 'numeric' })}
         </SvgText>
-      ) : null}
-      <SvgText x={920} y={144} fill="#908fa0" fontSize={19} fontWeight="800" textAnchor="end">
-        STATEMENT PERIOD
-      </SvgText>
-      <SvgText x={920} y={188} fill="#a5b4fc" fontSize={30} fontWeight="900" textAnchor="end">
-        {report.monthLabel}
-      </SvgText>
-
-      <Line x1={88} x2={992} y1={304} y2={304} stroke="#334155" strokeWidth={2} />
-
-      <SvgText x={104} y={364} fill="#f8fafc" fontSize={42} fontWeight="900">
-        RideXpense Monthly Ledger
-      </SvgText>
-      <SvgText x={104} y={406} fill="#64748b" fontSize={22} fontWeight="700">
-        Export Center Financial Statement
-      </SvgText>
-
-      {[
-        ['Income', `Rs ${fmt(report.totalIncome)}`, C.income, 88],
-        ['Expenses', `Rs ${fmt(report.totalExpenses)}`, C.expense, 398],
-        ['Net Savings', `Rs ${fmt(report.netSavings)}`, C.primary, 708],
-      ].map(([label, value, color, x]) => (
-        <G key={label}>
-          <Rect x={x} y={462} width={284} height={160} rx={32} fill="#172235" stroke="#334155" strokeWidth={2} />
-          <SvgText x={x + 32} y={516} fill="#94a3b8" fontSize={20} fontWeight="900">
-            {label}
-          </SvgText>
-          <SvgText x={x + 32} y={578} fill={color} fontSize={label === 'Net Savings' ? 30 : 36} fontWeight="900">
-            {clipText(value, 16)}
-          </SvgText>
-        </G>
-      ))}
-
-      {renderBreakdownSection('EXPENSE BREAKDOWN', report.expenseRows, report.totalExpenses, expenseSectionY, C.expense)}
-      {renderBreakdownSection('INCOME BREAKDOWN', report.incomeRows, report.totalIncome, incomeSectionY, C.income)}
-
-      <Rect x={88} y={statsY} width={904} height={400} rx={34} fill="#172235" stroke="#334155" strokeWidth={2} />
-      <SvgText x={136} y={statsY + 68} fill="#cbd5e1" fontSize={26} fontWeight="900" letterSpacing={1.4}>
-        QUICK STATISTICS
-      </SvgText>
-      {[
-        ['TOTAL ENTRIES', String(report.entryCount), 136, statsY + 160],
-        ['SAVINGS', report.savingsSummary, 540, statsY + 160],
-        ['TOP EXPENSE', report.highestExpenseCategory, 136, statsY + 260],
-        ['TOP INCOME', report.highestIncomeCategory, 540, statsY + 260],
-        ['BEST EARNING DAY', report.bestEarningDay, 136, statsY + 360],
-        ['HIGHEST EXPENSE DAY', report.highestExpenseDay, 540, statsY + 360],
-      ].map(([label, value, x, y]) => (
-        <G key={label}>
-          <SvgText x={x} y={y - 32} fill="#64748b" fontSize={16} fontWeight="900">
-            {label}
-          </SvgText>
-          <SvgText x={x} y={y} fill="#e2e2eb" fontSize={22} fontWeight="900">
-            {clipText(value, 26)}
-          </SvgText>
-        </G>
-      ))}
-
-      <Line x1={88} x2={992} y1={footerY} y2={footerY} stroke="#334155" strokeWidth={2} />
-      <SvgText x={EXPORT_WIDTH / 2} y={footerY + 58} fill="#94a3b8" fontSize={22} fontWeight="900" textAnchor="middle" letterSpacing={0}>
-        RideXpense
-      </SvgText>
       </Svg>
     </View>
   );
