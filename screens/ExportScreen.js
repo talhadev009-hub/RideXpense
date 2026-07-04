@@ -135,9 +135,8 @@ function hashString(value) {
   return Math.abs(hash).toString(36).slice(0, 7);
 }
 
-function getFileName(month, year, cacheKey = '') {
-  const suffix = cacheKey ? `-${hashString(cacheKey)}` : '';
-  return `RideXpense-${formatMonthName(month, year)}-${year}-Report${suffix}.png`;
+function getFileName(month, year, ext = 'jpg') {
+  return `RideXpense-${formatMonthName(month, year)}-${year}-Report.${ext}`;
 }
 
 function getReportMeta(profile, preferences) {
@@ -158,19 +157,177 @@ function formatEntryDay(dateString) {
 
 function generatePdfHtml(report, profile) {
   const driverType = profile?.vehicle === 'bike' ? 'Bike Driver' : 'Car Driver';
-  const platform = profile?.platforms && Array.isArray(profile.platforms) 
-    ? profile.platforms.join(', ') 
-    : (profile?.rideApp || profile?.platform || profile?.app || 'None');
+  const allPlatforms = profile?.platforms && Array.isArray(profile.platforms) ? profile.platforms : [];
+  const singlePlatformFallback = profile?.rideApp || profile?.platform || profile?.app || 'None';
+  const platformHeader = allPlatforms.length > 0 ? allPlatforms.join(', ') : singlePlatformFallback;
   
+  const allEntries = report.entries || [];
+  const incomeEntries = allEntries.filter(e => e.type === 'income');
+  const expenseEntries = allEntries.filter(e => e.type === 'expense');
+
+  const totalIncome = report.totalIncome || 0;
+  const totalExpenses = report.totalExpenses || 0;
+  const netSavings = report.netSavings || 0;
+
+  // -- CALCULATIONS --
+  const activeDates = [...new Set(allEntries.map(e => e.date))].sort();
+  const activeDaysCount = activeDates.length;
+  
+  const savingsRate = totalIncome > 0 ? ((netSavings / totalIncome) * 100).toFixed(1) : '0.0';
+  const expenseRatio = totalIncome > 0 ? ((totalExpenses / totalIncome) * 100).toFixed(1) : '0.0';
+  
+  const avgDailyIncome = activeDaysCount > 0 ? (totalIncome / activeDaysCount) : 0;
+  const avgDailyExpense = activeDaysCount > 0 ? (totalExpenses / activeDaysCount) : 0;
+  const avgDailyProfit = activeDaysCount > 0 ? (netSavings / activeDaysCount) : 0;
+  const avgTransactionSize = allEntries.length > 0 ? ((totalIncome + totalExpenses) / allEntries.length) : 0;
+
+  const largestSingleIncome = incomeEntries.length > 0 ? Math.max(...incomeEntries.map(e => e.amount)) : 0;
+  const largestSingleExpense = expenseEntries.length > 0 ? Math.max(...expenseEntries.map(e => e.amount)) : 0;
+
+  // Group by date
+  const dateMap = {};
+  allEntries.forEach(e => {
+    if (!dateMap[e.date]) dateMap[e.date] = { inc: 0, exp: 0, count: 0 };
+    if (e.type === 'income') dateMap[e.date].inc += e.amount;
+    if (e.type === 'expense') dateMap[e.date].exp += e.amount;
+    dateMap[e.date].count++;
+  });
+
+  let highestEarningDay = { date: 'None', amount: 0 };
+  let highestSpendingDay = { date: 'None', amount: 0 };
+  let mostActiveDay = { date: 'None', count: 0 };
+
+  for (const [date, data] of Object.entries(dateMap)) {
+    if (data.inc > highestEarningDay.amount) highestEarningDay = { date, amount: data.inc };
+    if (data.exp > highestSpendingDay.amount) highestSpendingDay = { date, amount: data.exp };
+    if (data.count > mostActiveDay.count) mostActiveDay = { date, count: data.count };
+  }
+
+  // Streaks
+  let longestStreak = 0;
+  let currentStreak = 0;
+  let prevDate = null;
+  activeDates.forEach(dateStr => {
+    const d = new Date(`${dateStr}T00:00:00`);
+    if (prevDate) {
+      const diffTime = Math.abs(d - prevDate);
+      const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
+      if (diffDays === 1) currentStreak++;
+      else currentStreak = 1;
+    } else {
+      currentStreak = 1;
+    }
+    if (currentStreak > longestStreak) longestStreak = currentStreak;
+    prevDate = d;
+  });
+
+  // Group by Week (Simple 5 weeks binning based on day of month)
+  const weeklyData = [
+    { label: 'Week 1', inc: 0, exp: 0, count: 0 },
+    { label: 'Week 2', inc: 0, exp: 0, count: 0 },
+    { label: 'Week 3', inc: 0, exp: 0, count: 0 },
+    { label: 'Week 4', inc: 0, exp: 0, count: 0 },
+    { label: 'Week 5', inc: 0, exp: 0, count: 0 }
+  ];
+  allEntries.forEach(e => {
+    const d = parseInt(e.date.split('-')[2], 10);
+    let w = Math.ceil(d / 7) - 1;
+    if (w > 4) w = 4;
+    if (e.type === 'income') weeklyData[w].inc += e.amount;
+    if (e.type === 'expense') weeklyData[w].exp += e.amount;
+    weeklyData[w].count++;
+  });
+
+  let mostProfitableWeek = { label: 'None', profit: -Infinity };
+  let mostActiveWeek = { label: 'None', count: 0 };
+  weeklyData.forEach(w => {
+    const profit = w.inc - w.exp;
+    if (profit > mostProfitableWeek.profit) mostProfitableWeek = { label: w.label, profit };
+    if (w.count > mostActiveWeek.count) mostActiveWeek = { label: w.label, count: w.count };
+  });
+
+  // Cumulative savings trend
+  const dailySavings = [];
+  let cumSavings = 0;
+  activeDates.forEach(date => {
+    cumSavings += (dateMap[date].inc - dateMap[date].exp);
+    dailySavings.push({ date, value: cumSavings });
+  });
+
+  // Category analysis
+  const incCatMap = {};
+  const expCatMap = {};
+  allEntries.forEach(e => {
+    const map = e.type === 'income' ? incCatMap : expCatMap;
+    const c = e.category || 'Uncategorized';
+    if (!map[c]) map[c] = { amount: 0, count: 0 };
+    map[c].amount += e.amount;
+    map[c].count++;
+  });
+
+  const getTopCat = (map) => {
+    const sorted = Object.entries(map).sort((a, b) => b[1].amount - a[1].amount);
+    return sorted.length > 0 ? sorted[0][0] : 'None';
+  };
+  const largestIncomeCat = getTopCat(incCatMap);
+  const largestExpenseCat = getTopCat(expCatMap);
+
+  const expCatsSorted = Object.entries(expCatMap).map(([cat, data]) => ({
+    name: cat, amount: data.amount, count: data.count, percent: totalExpenses > 0 ? ((data.amount / totalExpenses) * 100) : 0
+  })).sort((a, b) => b.amount - a.amount);
+  
+  const incCatsSorted = Object.entries(incCatMap).map(([cat, data]) => ({
+    name: cat, amount: data.amount, count: data.count, percent: totalIncome > 0 ? ((data.amount / totalIncome) * 100) : 0
+  })).sort((a, b) => b.amount - a.amount);
+
+  // Platforms analysis
+  const platformsUsed = new Set();
+  let hasRemarks = false;
+  const platformMap = {};
+  allEntries.forEach(e => {
+    if (e.platform) {
+      platformsUsed.add(e.platform);
+      if (!platformMap[e.platform]) platformMap[e.platform] = { income: 0, count: 0 };
+      if (e.type === 'income') {
+        platformMap[e.platform].income += e.amount;
+      }
+      platformMap[e.platform].count++;
+    }
+    if (e.note && e.note.trim() !== '') hasRemarks = true;
+  });
+  
+  const isMultiPlatform = platformsUsed.size > 1 || allPlatforms.length > 1;
+  const showPlatformColumn = isMultiPlatform;
+  const showRemarksColumn = hasRemarks;
+
+  const sortedPlatforms = Object.entries(platformMap).map(([plat, data]) => ({
+    name: plat, income: data.income, count: data.count,
+    percent: totalIncome > 0 ? ((data.income / totalIncome) * 100) : 0
+  })).sort((a, b) => b.income - a.income);
+
+  // Helper for KPI Cards
+  const kpi = (label, value, colorClass = 'text-primary') => `
+    <div class="summary-card">
+      <div class="summary-label">${label}</div>
+      <div class="summary-value ${colorClass}">${value}</div>
+    </div>
+  `;
+
+
+
+
+  // Table Generator
   const generateTableRows = (entries, type) => {
     if (!entries || entries.length === 0) {
-      return `<tr><td colspan="4" class="empty-state">No ${type} entries this month</td></tr>`;
+      const colSpan = 3 + (showPlatformColumn ? 1 : 0) + (showRemarksColumn ? 1 : 0);
+      return `<tr><td colspan="${colSpan}" class="empty-state">No ${type} entries this month</td></tr>`;
     }
     return entries.map(e => `
       <tr>
         <td>${formatEntryDay(e.date)}</td>
         <td>${e.category || 'None'}</td>
-        <td>${e.note || ''}</td>
+        ${showPlatformColumn ? `<td>${e.platform || 'General'}</td>` : ''}
+        ${showRemarksColumn ? `<td>${e.note || ''}</td>` : ''}
         <td class="amount ${type === 'income' ? 'text-income' : 'text-expense'}">
           ${type === 'expense' ? '-' : ''}Rs ${fmt(e.amount)}
         </td>
@@ -178,72 +335,346 @@ function generatePdfHtml(report, profile) {
     `).join('');
   };
 
-  const incomeEntries = (report.entries || []).filter(e => e.type === 'income');
-  const expenseEntries = (report.entries || []).filter(e => e.type === 'expense');
+  const theadHtml = `<tr>
+    <th width="15%">Date</th>
+    <th width="35%">Category</th>
+    ${showPlatformColumn ? `<th width="20%">Platform</th>` : ''}
+    ${showRemarksColumn ? `<th width="20%">Notes</th>` : ''}
+    <th class="amount" width="10%">Amount</th>
+  </tr>`;
 
+  // Compact pie chart for side-by-side layout
+  const generateCompactPie = (title, dataArr, colors) => {
+    if (!dataArr || dataArr.length === 0) return `<div style="flex:1;text-align:center;"><div class="section-title" style="margin-top:0;">${title}</div><div class="empty-state" style="padding:20px;">No data</div></div>`;
+    let currentOffset = 0;
+    const C = 2 * Math.PI * 80;
+    let circles = '';
+    let legend = '';
+    dataArr.slice(0, 5).forEach((item, i) => {
+      const color = colors[i % colors.length];
+      const dash = (item.percent / 100) * C;
+      circles += `<circle cx="100" cy="100" r="80" fill="transparent" stroke="${color}" stroke-width="30" stroke-dasharray="${dash} ${C}" stroke-dashoffset="${-currentOffset}" transform="rotate(-90 100 100)" />`;
+      currentOffset += dash;
+      legend += `<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;padding:6px 10px;background:var(--surface-high);border-radius:6px;"><div style="display:flex;align-items:center;"><div style="width:10px;height:10px;border-radius:5px;background:${color};margin-right:8px;"></div><span style="font-size:13px;font-weight:600;">${item.name}</span></div><span style="font-size:13px;font-weight:800;color:#fff;">${item.percent.toFixed(0)}%</span></div>`;
+    });
+    return `
+      <div style="flex:1;">
+        <div class="section-title" style="margin-top:0;text-align:center;">${title}</div>
+        <div style="display:flex;align-items:center;gap:20px;">
+          <svg viewBox="0 0 200 200" width="160" height="160">
+            <circle cx="100" cy="100" r="80" fill="transparent" stroke="var(--surface-high)" stroke-width="30" />
+            ${circles}
+          </svg>
+          <div style="flex:1;">${legend}</div>
+        </div>
+      </div>
+    `;
+  };
+
+  // Compact bar chart (shorter height)
+  const generateCompactBarChart = (weekly) => {
+    let maxVal = Math.max(...weekly.map(w => Math.max(w.inc, w.exp)));
+    if (maxVal === 0) maxVal = 1;
+    const chartH = 160;
+    const scale = chartH / maxVal;
+    let bars = '';
+    let labels = '';
+    const bw = 28;
+    const gap = 10;
+    const groupW = bw * 2 + gap;
+    const spacing = 24;
+    weekly.forEach((wk, i) => {
+      const x = i * (groupW + spacing) + 30;
+      const hInc = Math.max(wk.inc * scale, 2);
+      const hExp = Math.max(wk.exp * scale, 2);
+      bars += `<rect x="${x}" y="${chartH + 20 - hInc}" width="${bw}" height="${hInc}" fill="var(--income)" rx="3"/>`;
+      bars += `<rect x="${x + bw + gap}" y="${chartH + 20 - hExp}" width="${bw}" height="${hExp}" fill="var(--expense)" rx="3"/>`;
+      labels += `<text x="${x + bw + gap/2}" y="${chartH + 45}" fill="var(--text-muted)" font-size="11" font-weight="600" text-anchor="middle">${wk.label.replace('Week ', 'W')}</text>`;
+    });
+    const totalW = weekly.length * (groupW + spacing) + 60;
+    return `<svg width="100%" viewBox="0 0 ${totalW} ${chartH + 55}"><line x1="0" y1="${chartH + 20}" x2="${totalW}" y2="${chartH + 20}" stroke="var(--surface-high)" stroke-width="1.5"/>${bars}${labels}</svg>`;
+  };
+
+  // Compact line chart (shorter height)
+  const generateCompactLineChart = (data) => {
+    if (data.length === 0) return '<div style="padding:20px;text-align:center;color:var(--text-dim);">No data</div>';
+    const maxVal = Math.max(...data.map(d => d.value));
+    const minVal = Math.min(0, ...data.map(d => d.value));
+    const range = maxVal - minVal || 1;
+    const chartH = 140;
+    const chartW = 500;
+    const scale = chartH / range;
+    const step = chartW / (Math.max(data.length - 1, 1));
+    let path = `M 0 ${chartH - (data[0].value - minVal) * scale}`;
+    let dots = '';
+    data.forEach((d, i) => {
+      const x = i * step;
+      const y = chartH - (d.value - minVal) * scale;
+      if (i > 0) path += ` L ${x} ${y}`;
+      dots += `<circle cx="${x}" cy="${y}" r="3" fill="var(--primary)" />`;
+      if (i === 0 || i === data.length - 1) {
+        dots += `<text x="${x}" y="${y - 10}" fill="var(--text-muted)" font-size="11" text-anchor="middle">${fmt(d.value)}</text>`;
+      }
+    });
+    return `<svg width="100%" viewBox="-15 -15 ${chartW + 30} ${chartH + 30}"><path d="${path}" fill="none" stroke="var(--primary)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>${dots}</svg>`;
+  };
+
+  // HTML Assembly
   return `
     <!DOCTYPE html>
     <html lang="en">
     <head>
       <meta charset="UTF-8">
       <meta name="viewport" content="width=device-width, initial-scale=1.0">
-      <title>RideXpense Monthly Report</title>
+      <title>RideXpense Monthly Statement</title>
       <style>
         :root {
           --bg: #111319; --surface: #1e1f26; --surface-high: #282a30;
           --primary: #c0c1ff; --income: #4de082; --expense: #ffb4ab;
           --text: #e2e2eb; --text-muted: #c7c4d7; --text-dim: #908fa0;
         }
-        body { margin: 0; padding: 40px; background-color: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-        .header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid var(--surface-high); padding-bottom: 20px; margin-bottom: 30px; }
-        .title { font-size: 32px; font-weight: 800; margin: 0; color: var(--primary); }
-        .subtitle { font-size: 16px; color: var(--text-muted); margin-top: 4px; }
-        .meta-info { text-align: right; font-size: 14px; color: var(--text-muted); }
-        .summary-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 32px; }
-        .summary-card { background-color: var(--surface); border: 1px solid var(--surface-high); border-radius: 12px; padding: 16px; }
-        .summary-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-dim); margin-bottom: 8px; }
-        .summary-value { font-size: 24px; font-weight: 700; }
+        @page { size: A4 portrait; margin: 0; }
+        body { margin: 0; padding: 0; background-color: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        .page { padding: 40px 48px; box-sizing: border-box; min-height: 1100px; page-break-after: always; position: relative; }
+        .page:last-child { page-break-after: auto; }
+        .page-title { font-size: 22px; font-weight: 800; margin-bottom: 28px; color: #fff; letter-spacing: 0.5px; text-transform: uppercase; border-bottom: 2px solid var(--surface-high); padding-bottom: 12px; }
+        .section-title { font-size: 16px; font-weight: 700; margin-top: 28px; margin-bottom: 14px; color: var(--text); border-bottom: 1px solid var(--surface-high); padding-bottom: 8px; }
+        .summary-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 24px; }
+        .summary-card { background-color: var(--surface); border: 1px solid var(--surface-high); border-radius: 10px; padding: 16px 12px; text-align: center; }
+        .summary-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.8px; color: var(--text-dim); margin-bottom: 8px; }
+        .summary-value { font-size: 20px; font-weight: 800; word-break: break-word; }
         .text-income { color: var(--income); } .text-expense { color: var(--expense); } .text-primary { color: var(--primary); }
-        .section-title { font-size: 18px; font-weight: 600; margin-top: 32px; margin-bottom: 16px; color: var(--text); border-bottom: 1px solid var(--surface-high); padding-bottom: 8px; }
-        table { width: 100%; border-collapse: collapse; margin-bottom: 32px; background-color: var(--surface); border-radius: 12px; overflow: hidden; }
-        th, td { padding: 12px 16px; text-align: left; border-bottom: 1px solid var(--surface-high); }
-        th { font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-dim); background-color: var(--surface-high); }
-        td { font-size: 14px; }
+        
+        table { width: 100%; border-collapse: collapse; margin-bottom: 24px; background-color: var(--surface); border-radius: 10px; overflow: hidden; }
+        th, td { padding: 10px 14px; text-align: left; border-bottom: 1px solid var(--surface-high); }
+        th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.8px; color: var(--text-dim); background-color: var(--surface-high); }
+        td { font-size: 13px; }
         .amount { text-align: right; font-weight: 600; }
-        .empty-state { text-align: center; color: var(--text-dim); padding: 24px; }
-        .footer { margin-top: 48px; text-align: center; color: var(--text-dim); font-size: 12px; }
+        .empty-state { text-align: center; color: var(--text-dim); padding: 30px; font-size: 14px; }
+        .footer { text-align: center; color: var(--text-dim); font-size: 11px; margin-top: 20px; }
+
+        /* Cover */
+        .cover-wrap { display: flex; flex-direction: column; justify-content: center; align-items: center; height: 100%; text-align: center; }
+        .cover-logo { font-size: 48px; font-weight: 900; color: var(--primary); letter-spacing: -1px; margin-bottom: 16px; }
+        .cover-title { font-size: 32px; font-weight: 800; color: #fff; margin-bottom: 8px; }
+        .cover-sub { font-size: 18px; color: var(--text-muted); margin-bottom: 60px; }
+        .cover-details { background: var(--surface); padding: 32px 40px; border-radius: 16px; width: 65%; border: 1px solid var(--surface-high); }
+        .cover-row { display: flex; justify-content: space-between; border-bottom: 1px solid var(--surface-high); padding: 14px 0; }
+        .cover-row:last-child { border-bottom: none; }
+        .cover-label { color: var(--text-dim); font-weight: 600; text-transform: uppercase; font-size: 13px; letter-spacing: 1px; }
+        .cover-val { color: #fff; font-weight: 700; font-size: 15px; }
+
+        /* Chart panels */
+        .chart-panel { background: var(--surface); border-radius: 12px; padding: 20px 24px; margin-bottom: 16px; }
+        .dual-col { display: flex; gap: 24px; }
+        .dual-col > div { flex: 1; }
       </style>
     </head>
     <body>
-      <div class="header">
-        <div><h1 class="title">RideXpense</h1><div class="subtitle">Because Every Drop of Fuel Counts.</div></div>
-        <div class="meta-info">
-          <div style="font-size: 18px; font-weight: 600; color: #fff; margin-bottom: 4px;">${report.monthLabel}</div>
-          <div>${profile?.name || 'Driver'}</div>
-          <div>${driverType} &bull; ${platform}</div>
+
+      <!-- PAGE 1: COVER PAGE -->
+      <div class="page">
+        <div class="cover-wrap">
+          <div class="cover-logo">RideXpense</div>
+          <div class="cover-title">${report.monthLabel} Financial Statement</div>
+          <div class="cover-sub">Because Every Drop of Fuel Counts.</div>
+          <div class="cover-details">
+            <div class="cover-row">
+              <span class="cover-label">Reporting Period</span>
+              <span class="cover-val">01 ${report.monthLabel} - ${new Date(report.year, parseInt(report.month, 10), 0).getDate()} ${report.monthLabel}</span>
+            </div>
+            <div class="cover-row">
+              <span class="cover-label">Generated On</span>
+              <span class="cover-val">${new Date().toLocaleString('en', { month: 'long', day: '2-digit', year: 'numeric' })}</span>
+            </div>
+            <div class="cover-row">
+              <span class="cover-label">Prepared For</span>
+              <span class="cover-val">${profile?.name || 'Driver'} &bull; ${driverType}</span>
+            </div>
+            <div class="cover-row">
+              <span class="cover-label">Status</span>
+              <span class="cover-val text-income">GENERATED</span>
+            </div>
+            ${isMultiPlatform ? `
+            <div class="cover-row">
+              <span class="cover-label">Platforms</span>
+              <span class="cover-val">${platformHeader}</span>
+            </div>` : ''}
+          </div>
         </div>
       </div>
-      <div class="summary-grid">
-        <div class="summary-card"><div class="summary-label">Revenue</div><div class="summary-value text-income">Rs ${fmt(report.totalIncome)}</div></div>
-        <div class="summary-card"><div class="summary-label">Expenses</div><div class="summary-value text-expense">Rs ${fmt(report.totalExpenses)}</div></div>
-        <div class="summary-card"><div class="summary-label">Net Profit</div><div class="summary-value ${report.netSavings >= 0 ? 'text-income' : 'text-expense'}">Rs ${fmt(report.netSavings)}</div></div>
-        <div class="summary-card"><div class="summary-label">Entries</div><div class="summary-value text-primary">${report.entryCount || 0}</div></div>
+
+      <!-- PAGE 2: EXECUTIVE SUMMARY + FINANCIAL HEALTH -->
+      <div class="page">
+        <div class="page-title">Executive Summary</div>
+        <div class="summary-grid">
+          ${kpi('Total Income', 'Rs ' + fmt(totalIncome), 'text-income')}
+          ${kpi('Total Expenses', 'Rs ' + fmt(totalExpenses), 'text-expense')}
+          ${kpi('Net Savings', 'Rs ' + fmt(netSavings), netSavings >= 0 ? 'text-income' : 'text-expense')}
+          ${kpi('Savings Rate', savingsRate + '%')}
+          ${kpi('Total Transactions', allEntries.length)}
+          ${kpi('Active Days', activeDaysCount)}
+          ${kpi('Avg Daily Income', 'Rs ' + fmt(avgDailyIncome), 'text-income')}
+          ${kpi('Avg Daily Expense', 'Rs ' + fmt(avgDailyExpense), 'text-expense')}
+          ${kpi('Avg Daily Profit', 'Rs ' + fmt(avgDailyProfit), avgDailyProfit >= 0 ? 'text-income' : 'text-expense')}
+        </div>
+        <div class="section-title">Financial Health Indicators</div>
+        <div class="summary-grid">
+          ${kpi('Expense Ratio', expenseRatio + '%', 'text-expense')}
+          ${kpi('Savings Ratio', savingsRate + '%', 'text-income')}
+          ${kpi('Largest Expense Cat.', largestExpenseCat, 'text-expense')}
+          ${kpi('Largest Income Cat.', largestIncomeCat, 'text-income')}
+          ${kpi('Avg Transaction', 'Rs ' + fmt(avgTransactionSize))}
+          ${kpi('Longest Streak', longestStreak + ' Days')}
+        </div>
       </div>
-      <div class="section-title">Income Entries</div>
-      <table>
-        <thead><tr><th width="20%">Date</th><th width="30%">Category</th><th width="30%">Note</th><th width="20%" class="amount">Amount</th></tr></thead>
-        <tbody>${generateTableRows(incomeEntries, 'income')}</tbody>
-      </table>
-      <div class="section-title">Expense Entries</div>
-      <table>
-        <thead><tr><th width="20%">Date</th><th width="30%">Category</th><th width="30%">Note</th><th width="20%" class="amount">Amount</th></tr></thead>
-        <tbody>${generateTableRows(expenseEntries, 'expense')}</tbody>
-      </table>
-      <div class="footer">Generated securely by RideXpense &bull; ${new Date().toLocaleString()}</div>
+
+      <!-- PAGE 3: FINANCIAL COMPOSITION — Income + Expense Pies + Category Table -->
+      <div class="page">
+        <div class="page-title">Financial Composition</div>
+        <div class="dual-col">
+          ${generateCompactPie('Income Distribution', incCatsSorted.length > 0 ? incCatsSorted : (isMultiPlatform ? sortedPlatforms : []), ['#4de082', '#60a5fa', '#fcd34d', '#c0c1ff', '#f87171'])}
+          ${generateCompactPie('Expense Distribution', expCatsSorted, ['#ffb4ab', '#f87171', '#fca5a5', '#fecaca', '#fee2e2'])}
+        </div>
+        <div class="section-title">Expense Category Summary</div>
+        <table>
+          <thead>
+            <tr><th>Category</th><th class="amount">Count</th><th class="amount">Total</th><th class="amount">Avg</th><th class="amount">%</th></tr>
+          </thead>
+          <tbody>
+            ${expCatsSorted.length === 0 ? '<tr><td colspan="5" class="empty-state">No expense categories</td></tr>' : ''}
+            ${expCatsSorted.map(c => `
+              <tr>
+                <td style="font-weight:700;">${c.name}</td>
+                <td class="amount">${c.count}</td>
+                <td class="amount text-expense">Rs ${fmt(c.amount)}</td>
+                <td class="amount">Rs ${fmt(c.count > 0 ? c.amount / c.count : 0)}</td>
+                <td class="amount">${c.percent.toFixed(1)}%</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+
+      <!-- PAGE 4: FINANCIAL TRENDS — Cash Flow + Savings Trend -->
+      <div class="page">
+        <div class="page-title">Financial Trends</div>
+        <div class="section-title" style="margin-top:0;">Weekly Cash Flow</div>
+        <div class="chart-panel">
+          ${generateCompactBarChart(weeklyData)}
+          <div style="display:flex;justify-content:center;gap:24px;margin-top:12px;">
+            <div style="display:flex;align-items:center;gap:6px;"><div style="width:12px;height:12px;border-radius:3px;background:var(--income);"></div><span style="font-size:12px;color:var(--text-muted);font-weight:600;">Income</span></div>
+            <div style="display:flex;align-items:center;gap:6px;"><div style="width:12px;height:12px;border-radius:3px;background:var(--expense);"></div><span style="font-size:12px;color:var(--text-muted);font-weight:600;">Expense</span></div>
+          </div>
+        </div>
+        <table style="margin-top:8px;">
+          <thead><tr><th>Week</th><th class="amount">Income</th><th class="amount">Expenses</th><th class="amount">Net</th><th class="amount">Transactions</th></tr></thead>
+          <tbody>
+            ${weeklyData.map(w => `<tr><td style="font-weight:700;">${w.label}</td><td class="amount text-income">Rs ${fmt(w.inc)}</td><td class="amount text-expense">Rs ${fmt(w.exp)}</td><td class="amount ${(w.inc - w.exp) >= 0 ? 'text-income' : 'text-expense'}">Rs ${fmt(w.inc - w.exp)}</td><td class="amount">${w.count}</td></tr>`).join('')}
+          </tbody>
+        </table>
+        <div class="section-title">Cumulative Savings Trend</div>
+        <div class="chart-panel">
+          ${generateCompactLineChart(dailySavings)}
+        </div>
+      </div>
+
+      <!-- PAGE 5: PLATFORM INTELLIGENCE (CONDITIONAL) -->
+      ${isMultiPlatform && sortedPlatforms.length > 0 ? `
+      <div class="page">
+        <div class="page-title">Platform Intelligence</div>
+        ${generateCompactPie('Platform Contribution', sortedPlatforms, ['#4de082', '#60a5fa', '#fcd34d', '#c0c1ff', '#f87171'])}
+        <div class="section-title" style="margin-top:28px;">Platform Statistics</div>
+        <table>
+          <thead>
+            <tr><th>Platform</th><th class="amount">Income</th><th class="amount">Count</th><th class="amount">Avg/Txn</th><th class="amount">Share</th></tr>
+          </thead>
+          <tbody>
+            ${sortedPlatforms.map(p => `
+              <tr>
+                <td style="font-weight:700;">${p.name}</td>
+                <td class="amount text-income">Rs ${fmt(p.income)}</td>
+                <td class="amount">${p.count}</td>
+                <td class="amount">Rs ${fmt(p.count > 0 ? p.income / p.count : 0)}</td>
+                <td class="amount">${p.percent.toFixed(1)}%</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+      ` : ''}
+
+      <!-- PAGE 6: MONTHLY HIGHLIGHTS + INCOME CATEGORY TABLE -->
+      <div class="page">
+        <div class="page-title">Monthly Highlights</div>
+        <div class="summary-grid" style="grid-template-columns: repeat(4, 1fr); gap: 12px;">
+          ${kpi('Top Earning Day', highestEarningDay.date !== 'None' ? formatEntryDay(highestEarningDay.date) + '<br/><span style="font-size:13px;color:var(--text-dim);">Rs ' + fmt(highestEarningDay.amount) + '</span>' : 'None', 'text-income')}
+          ${kpi('Top Spending Day', highestSpendingDay.date !== 'None' ? formatEntryDay(highestSpendingDay.date) + '<br/><span style="font-size:13px;color:var(--text-dim);">Rs ' + fmt(highestSpendingDay.amount) + '</span>' : 'None', 'text-expense')}
+          ${kpi('Best Week', mostProfitableWeek.label + '<br/><span style="font-size:13px;color:var(--text-dim);">Rs ' + fmt(mostProfitableWeek.profit) + ' profit</span>', 'text-income')}
+          ${kpi('Most Active Day', mostActiveDay.date !== 'None' ? formatEntryDay(mostActiveDay.date) + '<br/><span style="font-size:13px;color:var(--text-dim);">' + mostActiveDay.count + ' transactions</span>' : 'None')}
+          ${kpi('Top Expense Cat.', largestExpenseCat, 'text-expense')}
+          ${kpi('Largest Expense', 'Rs ' + fmt(largestSingleExpense), 'text-expense')}
+          ${kpi('Largest Income', 'Rs ' + fmt(largestSingleIncome), 'text-income')}
+          ${kpi('Activity Streak', longestStreak + ' Days')}
+        </div>
+        ${incCatsSorted.length > 0 ? `
+        <div class="section-title">Income Category Summary</div>
+        <table>
+          <thead><tr><th>Category</th><th class="amount">Count</th><th class="amount">Total</th><th class="amount">Avg</th><th class="amount">%</th></tr></thead>
+          <tbody>
+            ${incCatsSorted.map(c => `
+              <tr>
+                <td style="font-weight:700;">${c.name}</td>
+                <td class="amount">${c.count}</td>
+                <td class="amount text-income">Rs ${fmt(c.amount)}</td>
+                <td class="amount">Rs ${fmt(c.count > 0 ? c.amount / c.count : 0)}</td>
+                <td class="amount">${c.percent.toFixed(1)}%</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>` : ''}
+      </div>
+
+      <!-- PAGE 7+: DETAILED LEDGER - INCOME -->
+      <div class="page">
+        <div class="page-title">Detailed Ledger — Income</div>
+        <table>
+          <thead>${theadHtml}</thead>
+          <tbody>${generateTableRows(incomeEntries, 'income')}</tbody>
+        </table>
+      </div>
+
+      <!-- DETAILED LEDGER - EXPENSES -->
+      <div class="page">
+        <div class="page-title">Detailed Ledger — Expenses</div>
+        <table>
+          <thead>${theadHtml}</thead>
+          <tbody>${generateTableRows(expenseEntries, 'expense')}</tbody>
+        </table>
+      </div>
+
+      <!-- FINAL PAGE: CLOSING SUMMARY -->
+      <div class="page">
+        <div class="cover-wrap">
+          <div class="cover-logo" style="font-size:28px;">Monthly Outcome</div>
+          <div style="font-size:16px;color:var(--text-muted);margin-bottom:40px;">Because Every Drop of Fuel Counts.</div>
+          <div class="cover-details" style="width:75%;">
+            <div class="cover-row"><span class="cover-label">Total Income</span><span class="cover-val text-income">Rs ${fmt(totalIncome)}</span></div>
+            <div class="cover-row"><span class="cover-label">Total Expenses</span><span class="cover-val text-expense">Rs ${fmt(totalExpenses)}</span></div>
+            <div class="cover-row"><span class="cover-label">Net Savings</span><span class="cover-val ${netSavings >= 0 ? 'text-income' : 'text-expense'}">Rs ${fmt(netSavings)}</span></div>
+            <div class="cover-row"><span class="cover-label">Savings Rate</span><span class="cover-val">${savingsRate}%</span></div>
+            <div class="cover-row"><span class="cover-label">Total Transactions</span><span class="cover-val">${allEntries.length}</span></div>
+            <div class="cover-row"><span class="cover-label">Active Days</span><span class="cover-val">${activeDaysCount}</span></div>
+          </div>
+          <div style="margin-top:60px;color:var(--text-dim);font-size:12px;">Generated securely by RideXpense &bull; ${new Date().toLocaleString()}</div>
+        </div>
+      </div>
+
     </body>
     </html>
   `;
 }
+
 
 function getReportImageHeight(report) {
   return 1420;
@@ -971,7 +1402,7 @@ export default function ExportScreen({ navigation, route }) {
       reportDir.create({ intermediates: true, idempotent: true });
     }
 
-    const fileName = getFileName(month, year, exportCacheKey);
+    const fileName = getFileName(month, year, 'jpg');
     const file = new FileSystem.File(reportDir, fileName);
     setRenderReportImage(true);
     // Wait for the native view to mount and lay out properly
@@ -1048,17 +1479,24 @@ export default function ExportScreen({ navigation, route }) {
         html,
         base64: false
       });
-      const canShare = await Sharing.isAvailableAsync();
-      if (!canShare) {
-        throw new Error('Native sharing is not available on this device');
+      const fileName = `RideXpense-${formatMonthName(month, year)}-${year}-Report.pdf`;
+      const reportDir = new FileSystem.Directory(FileSystem.Paths.document, REPORT_DIR_NAME);
+      if (!reportDir.exists) {
+        reportDir.create({ intermediates: true, idempotent: true });
       }
-      await Sharing.shareAsync(uri, {
-        dialogTitle: `Share ${report.monthLabel} PDF Report`,
+      const file = new FileSystem.File(reportDir, fileName);
+      if (file.exists) {
+        file.delete();
+      }
+      new FileSystem.File(uri).copy(file);
+
+      await Sharing.shareAsync(file.uri, {
+        dialogTitle: `Share ${fileName}`,
         mimeType: 'application/pdf',
         UTI: 'com.adobe.pdf',
       });
       
-      await addHistoryEntry(report.monthLabel, 'PDF', 'Success', uri);
+      await addHistoryEntry(report.monthLabel, 'PDF', 'Success', file.uri);
 
       const now = new Date();
       addSystemNotification({
@@ -1078,7 +1516,7 @@ export default function ExportScreen({ navigation, route }) {
     } finally {
       setIsSharing(false);
     }
-  }, [profile, report, addSystemNotification, addHistoryEntry]);
+  }, [profile, report, addSystemNotification, addHistoryEntry, month, year]);
 
   return (
     <SafeAreaView style={s.safeArea}>
