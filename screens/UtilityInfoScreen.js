@@ -65,10 +65,51 @@ export default function UtilityInfoScreen({ navigation, route }) {
             <Text style={[s.body, { marginTop: 4, color: C.textPrimary }]}>RideXpense Team</Text>
           </View>
 
+          <TouchableOpacity style={[s.secondaryBtn, { marginTop: 16 }]} onPress={() => navigation.push('UtilityInfo', { type: 'licenses' })}>
+            <Feather name="code" size={18} color={C.textPrimary} />
+            <Text style={s.secondaryBtnText}>Open Source Licenses</Text>
+          </TouchableOpacity>
+
           <View style={s.footerMeta}>
             <Text style={s.metaText}>Version 1.0.0</Text>
             <Text style={s.metaText}>Build 1</Text>
             <Text style={s.metaText}>© 2026 RideXpense</Text>
+          </View>
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
+  if (type === 'licenses') {
+    const licenses = [
+      { name: 'React Native', version: '0.81.5', license: 'MIT License' },
+      { name: 'Expo', version: '~54.0.35', license: 'MIT License' },
+      { name: 'Expo Notifications', version: '~0.32.17', license: 'MIT License' },
+      { name: 'Expo Print', version: '~15.0.8', license: 'MIT License' },
+      { name: 'Expo Sharing', version: '~14.0.8', license: 'MIT License' },
+      { name: 'Expo FileSystem', version: '~17.0.1', license: 'MIT License' },
+      { name: 'AsyncStorage', version: '2.2.0', license: 'MIT License' },
+      { name: 'React Native Chart Kit', version: '^6.12.0', license: 'MIT License' },
+    ];
+
+    return (
+      <SafeAreaView style={s.safeArea}>
+        {renderHeader('Open Source Licenses')}
+        <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
+          {licenses.map((item, index) => (
+            <View key={index} style={[s.infoCard, { marginBottom: 12, padding: 16 }]}>
+              <Text style={{ color: C.textPrimary, fontSize: 16, fontWeight: '600', marginBottom: 4 }}>{item.name}</Text>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                <Text style={{ color: C.textDim, fontSize: 14 }}>Version: {item.version}</Text>
+                <Text style={{ color: C.primary, fontSize: 14, fontWeight: '500' }}>{item.license}</Text>
+              </View>
+            </View>
+          ))}
+          <View style={[s.infoCard, { marginTop: 12 }]}>
+            <Text style={s.body}>
+              This application is made possible by the open source community. 
+              The software listed above is provided under their respective licenses.
+            </Text>
           </View>
         </ScrollView>
       </SafeAreaView>

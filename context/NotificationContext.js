@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import {
@@ -41,6 +41,7 @@ export const NotificationContext = createContext({
   clearAllNotifications: async () => {},
   resetNotificationState: async () => {},
   checkOSPermission: async () => {},
+  requestOSPermission: async () => {},
   lastReceivedAt: null,
 });
 
@@ -311,11 +312,11 @@ export function NotificationProvider({ children }) {
     let finalSettings = { ...baseSettings };
     try {
       const { status } = await Notifications.getPermissionsAsync();
-      const permissionState = status === 'granted' ? 'granted' : 'denied';
+      const permissionState = status === 'granted' ? 'granted' : (status === 'undetermined' ? 'undetermined' : 'denied');
       setOsPermission(permissionState);
       
       const shouldBeEnabled = permissionState === 'granted';
-      if (finalSettings.pushNotificationsEnabled !== shouldBeEnabled) {
+      if (finalSettings.pushNotificationsEnabled !== shouldBeEnabled && permissionState !== 'undetermined') {
         finalSettings.pushNotificationsEnabled = shouldBeEnabled;
         persistSettings(finalSettings).catch(() => {});
         if (isExternalCall) {
@@ -327,6 +328,24 @@ export function NotificationProvider({ children }) {
       setOsPermission('unknown');
     }
     return finalSettings;
+  }, [persistSettings]);
+
+  const requestOSPermission = useCallback(async () => {
+    try {
+      const { status } = await Notifications.requestPermissionsAsync();
+      const permissionState = status === 'granted' ? 'granted' : 'denied';
+      setOsPermission(permissionState);
+      
+      const shouldBeEnabled = permissionState === 'granted';
+      const nextSettings = { ...settingsRef.current, pushNotificationsEnabled: shouldBeEnabled };
+      settingsRef.current = nextSettings;
+      setSettings(nextSettings);
+      persistSettings(nextSettings).catch(() => {});
+      return permissionState;
+    } catch (error) {
+      setOsPermission('denied');
+      return 'denied';
+    }
   }, [persistSettings]);
 
   useEffect(() => {
@@ -345,6 +364,16 @@ export function NotificationProvider({ children }) {
         let nextSettings = parseStoredSettings(storedSettings);
         // Force sync with OS on boot
         nextSettings = await checkOSPermission(nextSettings);
+
+        if (Platform.OS === 'android') {
+          await Notifications.setNotificationChannelAsync('default', {
+            name: 'RideXpense Notifications',
+            description: 'Reminders and alerts',
+            importance: Notifications.AndroidImportance.HIGH,
+            vibrationPattern: [0, 250, 250, 250],
+            lightColor: '#c0c1ff',
+          }).catch(() => {});
+        }
 
         const nextNotifications = parseStoredArray(storedNotifications);
         const nextRuntime = parseNotificationRuntime(storedRuntime);
@@ -478,6 +507,7 @@ export function NotificationProvider({ children }) {
     resetNotificationState,
     clearAllNotifications,
     checkOSPermission,
+    requestOSPermission,
     lastReceivedAt,
   }), [
     settings,
@@ -495,6 +525,7 @@ export function NotificationProvider({ children }) {
     resetNotificationState,
     clearAllNotifications,
     checkOSPermission,
+    requestOSPermission,
     lastReceivedAt,
   ]);
 

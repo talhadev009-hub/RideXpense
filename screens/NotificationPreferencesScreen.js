@@ -47,7 +47,7 @@ function PreferenceRow({ icon, title, subtitle, value, onToggle, disabled }) {
 }
 
 export default function NotificationPreferencesScreen({ navigation }) {
-  const { settings, osPermission, updateSettings, checkOSPermission } = useNotifications();
+  const { settings, osPermission, updateSettings, checkOSPermission, requestOSPermission } = useNotifications();
 
   useFocusEffect(
     useCallback(() => {
@@ -88,6 +88,8 @@ export default function NotificationPreferencesScreen({ navigation }) {
               <View style={s.statusBadgeRow}>
                 {osPermission === 'granted' ? (
                   <Text style={[s.statusBadge, { color: C.success }]}>Enabled ✅</Text>
+                ) : osPermission === 'undetermined' ? (
+                  <Text style={[s.statusBadge, { color: C.secondary }]}>Not Setup ⚠️</Text>
                 ) : (
                   <Text style={[s.statusBadge, { color: C.error }]}>Disabled ❌</Text>
                 )}
@@ -97,14 +99,18 @@ export default function NotificationPreferencesScreen({ navigation }) {
           {osPermission !== 'granted' && (
             <View style={s.statusAlert}>
               <Text style={s.statusAlertText}>
-                RideXpense cannot send reminders because notification permission is disabled.
+                {osPermission === 'undetermined' 
+                  ? 'RideXpense needs permission to send you helpful reminders.' 
+                  : 'RideXpense cannot send reminders because notification permission is disabled.'}
               </Text>
-              <TouchableOpacity 
-                style={s.settingsBtn}
-                onPress={() => Linking.openSettings()}
-              >
-                <Text style={s.settingsBtnText}>Open Settings</Text>
-              </TouchableOpacity>
+              {osPermission !== 'undetermined' && (
+                <TouchableOpacity 
+                  style={s.settingsBtn}
+                  onPress={() => Linking.openSettings()}
+                >
+                  <Text style={s.settingsBtnText}>Open Settings</Text>
+                </TouchableOpacity>
+              )}
             </View>
           )}
         </View>
@@ -115,9 +121,15 @@ export default function NotificationPreferencesScreen({ navigation }) {
             icon="bell"
             title="Push Notifications"
             subtitle="Receive alerts outside the app"
-            value={settings.pushNotificationsEnabled}
-            onToggle={(val) => setPreference('pushNotificationsEnabled', val)}
-            disabled={osPermission !== 'granted'}
+            value={settings.pushNotificationsEnabled && osPermission === 'granted'}
+            onToggle={async (val) => {
+              if (osPermission === 'undetermined') {
+                await requestOSPermission();
+              } else {
+                setPreference('pushNotificationsEnabled', val);
+              }
+            }}
+            disabled={osPermission === 'denied' || osPermission === 'unknown'}
           />
           <PreferenceRow
             icon="inbox"
