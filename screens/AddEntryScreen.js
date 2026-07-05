@@ -194,7 +194,7 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
       const existing = await AsyncStorage.getItem('rt_entries');
       const entries  = existing ? JSON.parse(existing) : [];
       entries.push({
-        id:       Date.now(),
+        id:       `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
         type,
         amount:   amt,
         category: cat,
@@ -203,30 +203,8 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
       });
       await AsyncStorage.setItem('rt_entries', JSON.stringify(entries));
       await refreshNotifications(entries, { reason: 'data-change' });
-      setAmount(''); setNote(''); 
-      const pad = (n) => n.toString().padStart(2, '0');
-      setDate(`${new Date().getFullYear()}-${pad(new Date().getMonth() + 1)}-${pad(new Date().getDate())}`);
-      temporaryDateRef.current = false;
-      appliedExportMonthTokenRef.current = null;
+      setAmount(''); setNote('');
       showToast('Entry saved successfully!');
-
-      if (
-        route.params?.exportMonthDate ||
-        route.params?.exportMonthToken ||
-        route.params?.initialDate ||
-        route.params?.temporaryDate ||
-        route.params?._sourceNotificationId
-      ) {
-        navigation.setParams({
-          exportMonthDate: undefined,
-          exportMonthToken: undefined,
-          initialDate: undefined,
-          temporaryDate: undefined,
-          _sourceNotificationId: undefined,
-          source: undefined,
-        });
-      }
-
       setShowSuccess(true);
     } catch (e) {
       console.error('Save error:', e);
@@ -336,7 +314,7 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
           <DatePickerModal
             visible={showPicker}
             onClose={() => setShowPicker(false)}
-            onSelectDate={(d) => setDate(d)}
+            onSelectDate={(d) => { setDate(d); temporaryDateRef.current = (d !== nowStr); }}
             initialDate={date}
           />
 

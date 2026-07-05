@@ -207,7 +207,11 @@ export default function HistoryScreen({ navigation }) {
   };
 
   const cur    = getMonthlyEntries(entries, localMonth, localYear);
-  const sorted = [...cur].sort((a,b)=>b.id - a.id);
+  const sorted = [...cur].sort((a,b) => {
+    const dateDiff = new Date(b.date) - new Date(a.date);
+    if (dateDiff !== 0) return dateDiff;
+    return String(b.id).localeCompare(String(a.id));
+  });
   const inc    = sumT(cur,'income');
   const exp    = sumT(cur,'expense');
   return (

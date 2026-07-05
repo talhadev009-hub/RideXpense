@@ -38,6 +38,7 @@ const C = {
 
 const COLORS = {
   Petrol: '#818cf8',
+  Fuel: '#38bdf8',
   'Oil Change': '#38bdf8',
   'Car Wash': '#2dd4bf',
   Food: '#fbbf24',
@@ -48,7 +49,8 @@ const COLORS = {
   Earnings: '#4ade80',
   Bonus: '#facc15',
   Other: '#9ca3af',
-  'Misc.': '#a1a1aa',
+  Misc: '#9ca3af',
+  'Misc.': '#9ca3af',
 };
 
 const CAT_ICONS = {
@@ -264,7 +266,15 @@ export default function DashboardScreen({ navigation }) {
       }, {});
 
     const processPieData = (cats) => {
-      const sortedCats = Object.entries(cats)
+      const normalizedCats = {};
+      Object.entries(cats).forEach(([name, value]) => {
+        let nName = name.trim();
+        nName = nName.charAt(0).toUpperCase() + nName.slice(1).toLowerCase();
+        if (nName.startsWith('Misc') || nName === 'Other') nName = 'Misc.';
+        normalizedCats[nName] = (normalizedCats[nName] || 0) + value;
+      });
+
+      const sortedCats = Object.entries(normalizedCats)
         .map(([name, value]) => ({ name, value }))
         .sort((a, b) => b.value - a.value);
 
@@ -274,14 +284,22 @@ export default function DashboardScreen({ navigation }) {
       let finalData = [...topCategories];
       if (remaining.length > 0) {
         const miscTotal = remaining.reduce((sum, item) => sum + item.value, 0);
-        finalData.push({ name: 'Misc.', value: miscTotal });
+        const existingMisc = finalData.find(d => d.name === 'Misc.');
+        if (existingMisc) {
+          existingMisc.value += miscTotal;
+        } else {
+          finalData.push({ name: 'Misc.', value: miscTotal });
+        }
       }
 
-      return finalData.map(item => ({
-        name: (item.name === 'Other' || item.name === 'Misc.') ? 'MISC.' : item.name,
-        population: item.value,
-        color: COLORS[item.name] || '#908fa0'
-      }));
+      return finalData.map((item, i) => {
+        const fallbackColors = ['#f472b6', '#34d399', '#fbbf24', '#a78bfa', '#60a5fa'];
+        return {
+          name: item.name.toUpperCase(),
+          population: item.value,
+          color: COLORS[item.name] || fallbackColors[i % fallbackColors.length]
+        };
+      });
     };
 
     const expCats = getBreakdown('expense');
