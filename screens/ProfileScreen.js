@@ -34,9 +34,11 @@ export default function ProfileScreen({ navigation }) {
   const [confirmText, setConfirmText] = useState('');
   const [loading, setLoading] = useState(false);
 
+  const isValidName = tempName.trim().length > 0 && /[A-Za-z]/.test(tempName);
+
   const handleSaveName = async () => {
-    if (!tempName.trim()) return;
-    await updateName(tempName);
+    if (!isValidName) return;
+    await updateName(tempName.replace(/\s{2,}/g, ' ').trim());
     setShowNameModal(false);
   };
 
@@ -106,8 +108,8 @@ export default function ProfileScreen({ navigation }) {
               </View>
             </TouchableOpacity>
             
-            <View style={{ marginLeft: 16 }}>
-              <Text style={s.nameText}>{profile?.name || 'Driver'}</Text>
+            <View style={{ marginLeft: 16, flex: 1, paddingRight: 10 }}>
+              <Text style={s.nameText} numberOfLines={2} ellipsizeMode="tail">{profile?.name || 'Driver'}</Text>
               <Text style={s.subText}>
                 {profile?.vehicle === 'bike' ? 'Bike Rider' : 'Car Driver'}
                 {profile?.platforms?.length ? ` • ${profile.platforms.join(', ')}` : ''}
@@ -178,8 +180,13 @@ export default function ProfileScreen({ navigation }) {
       <Modal visible={showNameModal} transparent animationType="fade">
         <Pressable style={s.modalOverlay} onPress={() => setShowNameModal(false)}>
           <Pressable style={s.modalCard} onPress={e => e.stopPropagation()}>
-            <Text style={s.modalTitle}>Edit Your Name</Text>
-            <Text style={s.modalSub}>Updates across the whole app</Text>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+              <View>
+                <Text style={s.modalTitle}>Edit Your Name</Text>
+                <Text style={s.modalSub}>Updates across the whole app</Text>
+              </View>
+              <Text style={{ fontSize: 12, color: C.textDim, marginTop: 4 }}>{tempName.length} / 25</Text>
+            </View>
             <TextInput
               style={s.modalInput}
               value={tempName}
@@ -187,6 +194,8 @@ export default function ProfileScreen({ navigation }) {
               placeholder="Enter your name"
               placeholderTextColor={C.textDim}
               autoFocus
+              maxLength={25}
+              onSubmitEditing={handleSaveName}
             />
             <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
               <TouchableOpacity
@@ -196,10 +205,11 @@ export default function ProfileScreen({ navigation }) {
                 <Text style={{ color: C.textMuted, fontWeight: '600' }}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[s.modalBtn, { backgroundColor: C.primary, flex: 1 }]}
+                style={[s.modalBtn, { backgroundColor: isValidName ? C.primary : '#282a30', flex: 1 }]}
                 onPress={handleSaveName}
+                disabled={!isValidName}
               >
-                <Text style={{ color: '#0d0096', fontWeight: '700' }}>Save</Text>
+                <Text style={{ color: isValidName ? '#0d0096' : C.textMuted, fontWeight: '700' }}>Save</Text>
               </TouchableOpacity>
             </View>
           </Pressable>

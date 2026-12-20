@@ -3,7 +3,7 @@ import { DarkTheme, NavigationContainer, createNavigationContainerRef } from '@r
 import * as Notifications from 'expo-notifications';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { View, ActivityIndicator, DeviceEventEmitter, Image } from 'react-native';
+import { View, ActivityIndicator, DeviceEventEmitter, Image, StatusBar } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DashboardScreen from './screens/DashboardScreen';
@@ -23,6 +23,7 @@ import { MonthProvider } from './context/MonthContext';
 import { NotificationProvider } from './context/NotificationContext';
 import { ProfileProvider } from './context/ProfileContext';
 import CustomTabBar from './components/CustomTabBar';
+
 
 const NAV_THEME = {
   ...DarkTheme,
@@ -138,6 +139,11 @@ export default function App() {
 
   return (
     <SafeAreaProvider style={{ backgroundColor: '#0f1117' }}>
+    <StatusBar
+  barStyle="light-content"
+  backgroundColor="#0f1117"
+/>
+
       <MonthProvider>
         <ProfileProvider>
           <NotificationProvider>

@@ -8,6 +8,7 @@ export const NOTIFICATION_STORAGE_KEYS = {
   items: 'rt_notifications',
   settings: 'rt_notification_settings',
   runtime: 'rt_notification_runtime',
+  requested: 'rt_notification_requested',
 };
 
 import * as Notifications from 'expo-notifications';

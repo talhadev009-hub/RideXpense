@@ -58,6 +58,14 @@ export default function OnboardingScreen({ onDone }) {
   const { setProfile, pickImage, profileImage } = useProfile();
   const [step, setStep]       = useState(0);
   const [name, setName]       = useState('');
+  
+  const isValidName = name.trim().length > 0 && /[A-Za-z]/.test(name);
+  const handleNameSubmit = () => {
+    if (isValidName) {
+      setName(name.replace(/\s{2,}/g, ' ').trim());
+      fadeTransition(2);
+    }
+  };
   const [vehicle, setVehicle] = useState('');
   const [platforms, setPlatforms] = useState([]);
   const [platformName, setPlatformName] = useState('');
@@ -202,7 +210,10 @@ export default function OnboardingScreen({ onDone }) {
                 </TouchableOpacity>
               </View>
 
-              <Text style={s.fieldLabel}>FULL NAME</Text>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 8 }}>
+                <Text style={[s.fieldLabel, { marginBottom: 0 }]}>FULL NAME</Text>
+                <Text style={{ fontSize: 12, color: C.textDim }}>{name.length} / 25</Text>
+              </View>
               <View style={[s.inputWrap, { flexDirection: 'row', alignItems: 'center' }]}>
                 <TextInput
                   style={[s.input, { flex: 1 }]}
@@ -211,17 +222,18 @@ export default function OnboardingScreen({ onDone }) {
                   placeholder="Enter your name"
                   placeholderTextColor={C.textDim}
                   autoFocus
-                  onSubmitEditing={() => name.trim() && fadeTransition(2)}
+                  maxLength={25}
+                  onSubmitEditing={handleNameSubmit}
                   returnKeyType="next"
                 />
-                {name.trim().length > 0 && (
+                {isValidName && (
                   <TouchableOpacity
                     style={{
                       width: 36, height: 36, backgroundColor: C.primary,
                       borderRadius: 18, alignItems: 'center', justifyContent: 'center',
                       marginLeft: 8,
                     }}
-                    onPress={() => fadeTransition(2)}
+                    onPress={handleNameSubmit}
                   >
                     <Feather name="arrow-right" size={18} color="#0d0096" />
                   </TouchableOpacity>
@@ -232,11 +244,12 @@ export default function OnboardingScreen({ onDone }) {
 
             <View style={s.bottomArea}>
               <TouchableOpacity
-                style={[s.primaryBtn, !name.trim() && s.primaryBtnDisabled]}
-                onPress={() => name.trim() && fadeTransition(2)}
+                style={[s.primaryBtn, !isValidName && s.primaryBtnDisabled]}
+                onPress={handleNameSubmit}
+                disabled={!isValidName}
               >
-                <Text style={[s.primaryBtnTxt, !name.trim() && { color: C.textMuted }]}>Next</Text>
-                <Feather name="arrow-right" size={18} color={name.trim() ? '#0d0096' : C.textMuted} />
+                <Text style={[s.primaryBtnTxt, !isValidName && { color: C.textMuted }]}>Next</Text>
+                <Feather name="arrow-right" size={18} color={isValidName ? '#0d0096' : C.textMuted} />
               </TouchableOpacity>
             </View>
           </View>

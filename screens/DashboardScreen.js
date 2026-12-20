@@ -1,7 +1,7 @@
 import React, { useState, useCallback, useRef, useContext, useMemo } from 'react';
 import {
   View, Text, ScrollView, StyleSheet, TouchableOpacity,
-  Dimensions, Modal, TextInput, Animated, Pressable, PanResponder
+  Dimensions, Animated, PanResponder, Pressable
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -16,6 +16,7 @@ import {
 import { formatK } from '../utils/format';
 import { MonthContext } from '../context/MonthContext';
 import { useProfile } from '../context/ProfileContext';
+import { useNotifications } from '../context/NotificationContext';
 import ProfileHeader from '../components/ProfileHeader';
 import MonthYearPickerModal from '../components/MonthYearPickerModal';
 
@@ -152,6 +153,7 @@ export default function DashboardScreen({ navigation }) {
   const now = new Date();
   const { selectedMonth, selectedYear, setMonth, setYear } = useContext(MonthContext);
   const { profile } = useProfile();
+  const { osPermission, requestOSPermission } = useNotifications();
   const [entries, setEntries] = useState([]);
   const [showMonthModal, setShowMonthModal] = useState(false);
   const [chartType, setChartType] = useState('expense');
@@ -253,7 +255,9 @@ export default function DashboardScreen({ navigation }) {
     };
   }, [inc, exp, net, prevTotals, currentMonthEntries, prevMonthEntries]);
 
-  const today = new Date().toISOString().split('T')[0];
+  const padTwo = (n) => n.toString().padStart(2, '0');
+  const nowD = new Date();
+  const today = `${nowD.getFullYear()}-${padTwo(nowD.getMonth() + 1)}-${padTwo(nowD.getDate())}`;
   const td = currentMonthEntries.filter(e => e.date === today);
   const tI = calculateTotals(td).income;
 
@@ -374,10 +378,35 @@ export default function DashboardScreen({ navigation }) {
       )}
     </View>
   );
-  const recent = [...currentMonthEntries].sort((a, b) => b.id - a.id).slice(0, 5);
-  const vehicleEmoji = profile?.vehicle === 'bike' ? '🏍️' : '🚗';
-  const displayName = profile?.name;
+  const recent = [...currentMonthEntries].sort((a, b) => {
+    const dateDiff = new Date(b.date) - new Date(a.date);
+    if (dateDiff !== 0) return dateDiff;
+    return String(b.id).localeCompare(String(a.id));
+  }).slice(0, 5);
+  const displayName = profile?.name || 'Driver';
   const monthShort = new Date(selectedYear, selectedMonth, 1).toLocaleString('en', { month: 'short' });
+
+  // Time-based Subtitle Logic
+  const hour = now.getHours();
+  let subtitle = "Drive safely and finish strong.";
+  if (hour >= 5 && hour < 12) {
+    subtitle = "Have a productive day.";
+  } else if (hour >= 12 && hour < 17) {
+    subtitle = "Keep tracking every ride.";
+  } else if (hour >= 17 && hour < 22) {
+    subtitle = "Stay safe on the road.";
+  }
+
+  // Automatic Notification Request
+  React.useEffect(() => {
+    let timeout;
+    if (osPermission === 'undetermined') {
+      timeout = setTimeout(() => {
+        requestOSPermission().catch(() => {});
+      }, 900);
+    }
+    return () => clearTimeout(timeout);
+  }, [osPermission, requestOSPermission]);
 
   const DiffBadge = ({ d, positiveIsGood = true }) => {
     if (!d) return null;
@@ -435,7 +464,11 @@ export default function DashboardScreen({ navigation }) {
 
         {/* Greeting + Month nav */}
         <Animated.View style={[s.monthRow, { opacity: greetingOpacity }]}>
-          <Text style={s.greeting}>Salaam, {displayName}! {vehicleEmoji}</Text>
+          <View style={{ flex: 1, paddingRight: 10 }}>
+            <Text style={{ fontSize: 20, fontWeight: '800', color: '#e2e2eb' }}>Assalamu Alaikum 👋</Text>
+            <Text style={{ fontSize: 20, fontWeight: '800', color: '#e2e2eb', marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail">{displayName}</Text>
+            <Text style={{ fontSize: 13, color: C.textDim, marginTop: 4, fontWeight: '500' }}>{subtitle}</Text>
+          </View>
           <View style={s.monthPill}>
             <TouchableOpacity onPress={() => changeMonth(-1)} hitSlop={10}>
               <Ionicons name="chevron-back" size={16} color={C.textMuted} />

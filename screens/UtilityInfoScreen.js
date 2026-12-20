@@ -3,6 +3,7 @@ import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Linking, Alert } 
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
+import Constants from 'expo-constants';
 
 const C = {
   bg: '#0f1117',
@@ -20,6 +21,9 @@ const C = {
 
 export default function UtilityInfoScreen({ navigation, route }) {
   const type = route.params?.type || 'about';
+
+  const appVersion = Constants.expoConfig?.version || 'Unknown';
+  const appBuild = Constants.expoConfig?.android?.versionCode || Constants.expoConfig?.ios?.buildNumber || 'Unknown';
 
   const renderHeader = (title) => (
     <View style={s.header}>
@@ -71,8 +75,11 @@ export default function UtilityInfoScreen({ navigation, route }) {
           </TouchableOpacity>
 
           <View style={s.footerMeta}>
-            <Text style={s.metaText}>Version 1.0.0</Text>
-            <Text style={s.metaText}>Build 1</Text>
+            <Text style={s.metaText}>
+              {appVersion !== 'Unknown' 
+                ? `Version ${appVersion} (Build ${appBuild})` 
+                : 'Version Unknown'}
+            </Text>
             <Text style={s.metaText}>© 2026 RideXpense</Text>
           </View>
         </ScrollView>
@@ -238,7 +245,11 @@ export default function UtilityInfoScreen({ navigation, route }) {
             <Text style={[s.body, { marginTop: 4 }]}>Expected Response Time: Within 24 hours</Text>
             
             <View style={{ marginTop: 16, paddingTop: 16, borderTopWidth: 1, borderTopColor: C.border }}>
-              <Text style={s.metaText}>Version 1.0.0 (Build 1)</Text>
+              <Text style={s.metaText}>
+                {appVersion !== 'Unknown' 
+                  ? `Version ${appVersion} (Build ${appBuild})` 
+                  : 'Version Unknown'}
+              </Text>
               <Text style={s.metaText}>© 2026 RideXpense</Text>
             </View>
           </View>

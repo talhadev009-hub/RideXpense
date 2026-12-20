@@ -2,22 +2,15 @@
   "expo": {
     "name": "RideXpense",
     "slug": "ridexpense",
-    "version": "1.0.0",
+    "version": "1.0.3",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "statusBar": {
-      "barStyle": "light-content",
-      "backgroundColor": "#0f1117"
-    },
     "newArchEnabled": true,
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
       "backgroundColor": "#0f1117"
-    },
-    "ios": {
-      "supportsTablet": true
     },
     "android": {
       "adaptiveIcon": {
@@ -25,7 +18,8 @@
         "backgroundColor": "#0f1117"
       },
       "edgeToEdgeEnabled": true,
-      "package": "com.ridexpense.app"
+      "package": "com.talhalabs.ridexpense",
+      "versionCode": 4
     },
     "web": {
       "favicon": "./assets/favicon.png"

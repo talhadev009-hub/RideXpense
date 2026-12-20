@@ -303,6 +303,7 @@ export function NotificationProvider({ children }) {
       NOTIFICATION_STORAGE_KEYS.items,
       NOTIFICATION_STORAGE_KEYS.settings,
       NOTIFICATION_STORAGE_KEYS.runtime,
+      NOTIFICATION_STORAGE_KEYS.requested,
     ]);
   }, []);
 
@@ -311,10 +312,25 @@ export function NotificationProvider({ children }) {
     const baseSettings = currentSettings || settingsRef.current;
     let finalSettings = { ...baseSettings };
     try {
-      const { status } = await Notifications.getPermissionsAsync();
-      const permissionState = status === 'granted' ? 'granted' : (status === 'undetermined' ? 'undetermined' : 'denied');
+      const [permissionResponse, hasRequestedStored] = await Promise.all([
+        Notifications.getPermissionsAsync().catch(() => null),
+        AsyncStorage.getItem(NOTIFICATION_STORAGE_KEYS.requested).catch(() => null),
+      ]);
+
+      const { status, canAskAgain } = permissionResponse || {};
+      const hasRequested = hasRequestedStored === 'true';
+
+      let permissionState = 'undetermined';
+      if (status === 'granted') {
+        permissionState = 'granted';
+      } else if (hasRequested || canAskAgain === false) {
+        permissionState = 'denied';
+      } else {
+        permissionState = 'undetermined';
+      }
+
       setOsPermission(permissionState);
-      
+
       const shouldBeEnabled = permissionState === 'granted';
       if (finalSettings.pushNotificationsEnabled !== shouldBeEnabled && permissionState !== 'undetermined') {
         finalSettings.pushNotificationsEnabled = shouldBeEnabled;
@@ -332,6 +348,7 @@ export function NotificationProvider({ children }) {
 
   const requestOSPermission = useCallback(async () => {
     try {
+      await AsyncStorage.setItem(NOTIFICATION_STORAGE_KEYS.requested, 'true').catch(() => {});
       const { status } = await Notifications.requestPermissionsAsync();
       const permissionState = status === 'granted' ? 'granted' : 'denied';
       setOsPermission(permissionState);
