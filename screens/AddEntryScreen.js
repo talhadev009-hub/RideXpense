@@ -9,7 +9,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DatePickerModal from '../components/DatePickerModal';
 import { useProfile } from '../context/ProfileContext';
+import { useAuth } from '../context/AuthContext';
 import { useNotifications } from '../context/NotificationContext';
+import { syncEntryUpsert } from '../services/cloudSync';
+import { trackEvent } from '../services/analytics';
 import { useFocusEffect } from '@react-navigation/native';
 
 const C = {
@@ -87,6 +90,7 @@ export default function AddEntryScreen({ navigation, route }) {
   const [showSuccess, setShowSuccess] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
   const { profile } = useProfile();
+  const { uid } = useAuth();
   const { refreshNotifications } = useNotifications();
 
   useFocusEffect(
@@ -193,15 +197,20 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
     try {
       const existing = await AsyncStorage.getItem('rt_entries');
       const entries  = existing ? JSON.parse(existing) : [];
-      entries.push({
+      const newEntry = {
         id:       `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
         type,
         amount:   amt,
         category: cat,
         date:     date,
         note,
-      });
+      };
+      entries.push(newEntry);
       await AsyncStorage.setItem('rt_entries', JSON.stringify(entries));
+      if (uid) {
+        syncEntryUpsert(uid, newEntry).catch(() => {});
+      }
+      trackEvent('entry_added', { entry_type: type, category: cat });
       await refreshNotifications(entries, { reason: 'data-change' });
       setAmount(''); setNote('');
       showToast('Entry saved successfully!');

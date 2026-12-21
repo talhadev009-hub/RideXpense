@@ -1,4 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import { DeviceEventEmitter } from 'react-native';
+import { useAuth } from './AuthContext';
+import { syncProfileUpsert, syncSettingsUpsert } from '../services/cloudSync';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 
@@ -10,6 +13,7 @@ const DEFAULT_REPORT_PREFERENCES = {
 };
 
 export function ProfileProvider({ children }) {
+  const { uid } = useAuth();
   const [profile, setProfile]           = useState({ name: 'Driver', vehicle: 'car', rideApp: '', platforms: [] });
   const [profileImage, setProfileImage] = useState(null);
   const [reportPreferences, setReportPreferences] = useState(DEFAULT_REPORT_PREFERENCES);
@@ -67,11 +71,24 @@ export function ProfileProvider({ children }) {
     };
   }, []);
 
+  useEffect(() => {
+    const syncSub = DeviceEventEmitter.addListener('CLOUD_DATA_SYNCED', ({ profile: syncedProfile }) => {
+      if (syncedProfile) {
+        profileRef.current = syncedProfile;
+        setProfile(syncedProfile);
+      }
+    });
+    return () => syncSub.remove();
+  }, []);
+
   const updateName = async (name) => {
     const updated = { ...profileRef.current, name: name.trim() };
     profileRef.current = updated;
     setProfile(updated);
     await AsyncStorage.setItem('rt_profile', JSON.stringify(updated));
+    if (uid) {
+      syncProfileUpsert(uid, updated).catch(() => {});
+    }
   };
 
   const pickImage = async () => {
@@ -101,6 +118,9 @@ export function ProfileProvider({ children }) {
     reportPreferencesRef.current = next;
     setReportPreferences(next);
     await AsyncStorage.setItem('rt_report_preferences', JSON.stringify(next));
+    if (uid) {
+      syncSettingsUpsert(uid, { reportPreferences: next }).catch(() => {});
+    }
   };
 
   return (

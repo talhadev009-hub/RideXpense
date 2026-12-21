@@ -1,14 +1,17 @@
 import React, { useState, useCallback, useContext, useEffect, useRef } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity,
-  StyleSheet, Modal, Pressable, Animated, FlatList
+  StyleSheet, Modal, Pressable, Animated, FlatList, DeviceEventEmitter
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect, useRoute } from '@react-navigation/native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { MonthContext } from '../context/MonthContext';
+import { useAuth } from '../context/AuthContext';
 import { useNotifications } from '../context/NotificationContext';
+import { syncEntryDelete } from '../services/cloudSync';
+import { trackEvent } from '../services/analytics';
 import { getMonthlyEntries } from '../utils/analytics';
 import ProfileHeader from '../components/ProfileHeader';
 import MonthYearPickerModal from '../components/MonthYearPickerModal';
@@ -97,6 +100,7 @@ export default function HistoryScreen({ navigation }) {
     return selectedYear;
     return selectedYear;
   });
+  const { uid } = useAuth();
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [pendingDeleteId, setPendingDeleteId] = useState(null);
   const [isReportsView, setIsReportsView] = useState(() => Boolean(route.params?.fromReports));
@@ -129,6 +133,13 @@ export default function HistoryScreen({ navigation }) {
       setIsReportsView(false);
     };
   }, [load]));
+
+  useEffect(() => {
+    const sub = DeviceEventEmitter.addListener('CLOUD_DATA_SYNCED', () => {
+      load();
+    });
+    return () => sub.remove();
+  }, [load]);
 
   useEffect(() => {
     if (
@@ -198,8 +209,13 @@ export default function HistoryScreen({ navigation }) {
 
   const confirmDelete = async () => {
     if (pendingDeleteId === null) return;
-    const updated = entries.filter(e=>e.id!==pendingDeleteId);
+    const deletedId = pendingDeleteId;
+    const updated = entries.filter(e=>e.id!==deletedId);
     await AsyncStorage.setItem('rt_entries', JSON.stringify(updated));
+    if (uid) {
+      syncEntryDelete(uid, deletedId).catch(() => {});
+    }
+    trackEvent('entry_deleted');
     await refreshNotifications(updated, { reason: 'data-change' });
     setEntries(updated);
     closeDeleteModal();

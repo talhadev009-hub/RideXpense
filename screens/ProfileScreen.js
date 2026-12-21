@@ -5,6 +5,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Feather, Ionicons } from '@expo/vector-icons';
 import * as Notifications from 'expo-notifications';
 import { useProfile } from '../context/ProfileContext';
+import { useAuth } from '../context/AuthContext';
 import { useNotifications } from '../context/NotificationContext';
 import { MonthContext } from '../context/MonthContext';
 
@@ -24,10 +25,29 @@ const C = {
 export default function ProfileScreen({ navigation }) {
   const insets = useSafeAreaInsets();
   const { profile, updateName, pickImage, profileImage, setProfile, setProfileImage, updateReportPreferences } = useProfile();
+  const {
+    user,
+    syncStatus,
+    lastSyncedAt,
+    syncError,
+    signInWithGoogle,
+    signInWithEmail,
+    signUpWithEmail,
+    sendPasswordReset,
+    signOut,
+    syncNow,
+  } = useAuth();
   const { resetNotificationState, refreshNotifications } = useNotifications();
   const { setMonth, setYear } = useContext(MonthContext);
   const [showNameModal, setShowNameModal] = useState(false);
   const [tempName, setTempName] = useState(profile?.name || 'Driver');
+
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [authMode, setAuthMode] = useState('signin'); // 'signin' | 'signup'
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [authErr, setAuthErr] = useState('');
 
   const [showResetModal, setShowResetModal] = useState(false);
   const [resetStep, setResetStep] = useState(1);
@@ -46,10 +66,109 @@ export default function ProfileScreen({ navigation }) {
     await pickImage();
   };
 
+  const openAuthModal = () => {
+    setAuthMode('signin');
+    setAuthEmail('');
+    setAuthPassword('');
+    setAuthErr('');
+    setShowAuthModal(true);
+  };
+
+  const handleGoogleSignIn = async () => {
+    setAuthErr('');
+    setAuthSubmitting(true);
+    try {
+      await signInWithGoogle();
+      setShowAuthModal(false);
+    } catch (e) {
+      if (e?.message && e.message !== 'Sign-in cancelled.') {
+        setAuthErr(e.message);
+      }
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleEmailAuth = async () => {
+    setAuthErr('');
+    if (!authEmail.trim() || !authPassword) {
+      setAuthErr('Please enter your email and password.');
+      return;
+    }
+    setAuthSubmitting(true);
+    try {
+      if (authMode === 'signup') {
+        await signUpWithEmail(authEmail, authPassword);
+      } else {
+        await signInWithEmail(authEmail, authPassword);
+      }
+      setShowAuthModal(false);
+    } catch (e) {
+      setAuthErr(e?.message || 'Authentication failed.');
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handlePasswordReset = async () => {
+    setAuthErr('');
+    if (!authEmail.trim()) {
+      setAuthErr('Enter your email above first, then tap Forgot password.');
+      return;
+    }
+    setAuthSubmitting(true);
+    try {
+      await sendPasswordReset(authEmail);
+      Alert.alert('Reset Email Sent', `Check ${authEmail.trim()} for a password reset link.`);
+    } catch (e) {
+      setAuthErr(e?.message || 'Could not send reset email.');
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleManualSync = async () => {
+    const res = await syncNow();
+    if (res?.synced) {
+      const parts = [];
+      if (res.uploadedCount > 0) parts.push(`${res.uploadedCount} backed up`);
+      if (res.downloadedCount > 0) parts.push(`${res.downloadedCount} restored`);
+      Alert.alert('Cloud Backup', parts.length ? `Sync complete: ${parts.join(', ')}.` : 'All your rides are already up to date.');
+    } else if (syncError) {
+      Alert.alert('Sync Failed', syncError);
+    }
+  };
+
+  const handleSignOut = () => {
+    Alert.alert(
+      'Sign Out of Cloud Backup?',
+      'Your local entries will stay safely on this phone, but new entries will not sync until you sign in again.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Sign Out', style: 'destructive', onPress: () => signOut() },
+      ]
+    );
+  };
+
+  const formatSyncTime = (iso) => {
+    if (!iso) return 'Not synced yet';
+    try {
+      const d = new Date(iso);
+      return `Last synced ${d.toLocaleDateString('en', { month: 'short', day: 'numeric' })}, ${d.toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' })}`;
+    } catch {
+      return 'Synced';
+    }
+  };
+
   const handleReset = async () => {
 
     try {
       setLoading(true);
+
+      // 0. Sign out of cloud backup if signed in
+      if (user) {
+        await signOut();
+      }
 
       // 1. Clear all AsyncStorage
       await AsyncStorage.clear();
@@ -124,6 +243,79 @@ export default function ProfileScreen({ navigation }) {
             <Text style={s.actionText}>Change Name</Text>
             <Feather name="chevron-right" size={18} color={C.textDim} style={{ marginLeft: 'auto' }} />
           </TouchableOpacity>
+        </View>
+
+        {/* Cloud Backup & Sync */}
+        <Text style={s.sectionLabel}>CLOUD BACKUP & SYNC</Text>
+        <View style={s.sectionCard}>
+          {user ? (
+            <>
+              <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 12 }}>
+                <View style={[s.actionIconWrap, { backgroundColor: 'rgba(77, 224, 130, 0.12)' }]}>
+                  <Feather name="cloud" size={18} color={C.tertiary} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.actionText} numberOfLines={1} ellipsizeMode="tail">
+                    {user.email || 'Signed In'}
+                  </Text>
+                  <Text style={{ fontSize: 12, color: syncStatus === 'error' ? C.error : C.textDim, marginTop: 2 }}>
+                    {syncStatus === 'syncing'
+                      ? 'Syncing rides...'
+                      : syncStatus === 'error'
+                        ? (syncError || 'Sync paused (offline)')
+                        : formatSyncTime(lastSyncedAt)}
+                  </Text>
+                </View>
+              </View>
+
+              <TouchableOpacity
+                style={s.actionRow}
+                activeOpacity={0.7}
+                onPress={handleManualSync}
+                disabled={syncStatus === 'syncing'}
+              >
+                <View style={[s.actionIconWrap, { backgroundColor: 'rgba(164, 201, 255, 0.12)' }]}>
+                  {syncStatus === 'syncing' ? (
+                    <ActivityIndicator size="small" color={C.secondary} />
+                  ) : (
+                    <Feather name="refresh-cw" size={17} color={C.secondary} />
+                  )}
+                </View>
+                <Text style={s.actionText}>Sync Now</Text>
+                <Feather name="chevron-right" size={18} color={C.textDim} style={{ marginLeft: 'auto' }} />
+              </TouchableOpacity>
+
+              <TouchableOpacity style={s.actionRow} activeOpacity={0.7} onPress={handleSignOut}>
+                <View style={[s.actionIconWrap, { backgroundColor: `${C.error}15` }]}>
+                  <Feather name="log-out" size={17} color={C.error} />
+                </View>
+                <Text style={[s.actionText, { color: C.error }]}>Sign Out</Text>
+                <Feather name="chevron-right" size={18} color={C.textDim} style={{ marginLeft: 'auto' }} />
+              </TouchableOpacity>
+            </>
+          ) : (
+            <>
+              <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 14 }}>
+                <View style={[s.actionIconWrap, { backgroundColor: 'rgba(192, 193, 255, 0.12)' }]}>
+                  <Feather name="cloud-off" size={18} color={C.primary} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.actionText}>Cloud Backup</Text>
+                  <Text style={{ fontSize: 12, color: C.textDim, marginTop: 2 }}>
+                    Back up & restore your rides across devices
+                  </Text>
+                </View>
+              </View>
+              <TouchableOpacity
+                style={[s.modalBtn, { backgroundColor: C.primary, flexDirection: 'row', justifyContent: 'center', gap: 8 }]}
+                activeOpacity={0.85}
+                onPress={openAuthModal}
+              >
+                <Feather name="upload-cloud" size={16} color="#0d0096" />
+                <Text style={{ color: '#0d0096', fontWeight: '700', fontSize: 14 }}>Sign In to Back Up Data</Text>
+              </TouchableOpacity>
+            </>
+          )}
         </View>
 
         {/* Preferences */}
@@ -216,6 +408,101 @@ export default function ProfileScreen({ navigation }) {
         </Pressable>
       </Modal>
 
+      {/* Cloud Auth Modal */}
+      <Modal visible={showAuthModal} transparent animationType="fade">
+        <Pressable style={s.modalOverlay} onPress={() => !authSubmitting && setShowAuthModal(false)}>
+          <Pressable style={s.modalCard} onPress={e => e.stopPropagation()}>
+            <Text style={s.modalTitle}>
+              {authMode === 'signup' ? 'Create Backup Account' : 'Cloud Backup Sign In'}
+            </Text>
+            <Text style={s.modalSub}>
+              Your existing local rides will automatically sync to your account.
+            </Text>
+
+            <TouchableOpacity
+              style={[s.modalBtn, { backgroundColor: '#ffffff', flexDirection: 'row', justifyContent: 'center', gap: 10, marginBottom: 14 }]}
+              onPress={handleGoogleSignIn}
+              disabled={authSubmitting}
+            >
+              <Ionicons name="logo-google" size={18} color="#111319" />
+              <Text style={{ color: '#111319', fontWeight: '700', fontSize: 14 }}>Continue with Google</Text>
+            </TouchableOpacity>
+
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 14 }}>
+              <View style={{ flex: 1, height: 1, backgroundColor: C.surfaceHigh }} />
+              <Text style={{ color: C.textDim, fontSize: 12, marginHorizontal: 10 }}>or with email</Text>
+              <View style={{ flex: 1, height: 1, backgroundColor: C.surfaceHigh }} />
+            </View>
+
+            <TextInput
+              style={[s.modalInput, { marginBottom: 10 }]}
+              value={authEmail}
+              onChangeText={setAuthEmail}
+              placeholder="Email address"
+              placeholderTextColor={C.textDim}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoCorrect={false}
+              editable={!authSubmitting}
+            />
+            <TextInput
+              style={[s.modalInput, { marginBottom: 8 }]}
+              value={authPassword}
+              onChangeText={setAuthPassword}
+              placeholder="Password (min 6 characters)"
+              placeholderTextColor={C.textDim}
+              secureTextEntry
+              autoCapitalize="none"
+              editable={!authSubmitting}
+              onSubmitEditing={handleEmailAuth}
+            />
+
+            {authErr ? (
+              <Text style={{ color: C.error, fontSize: 12, marginBottom: 10 }}>{authErr}</Text>
+            ) : null}
+
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
+              <TouchableOpacity
+                style={[s.modalBtn, { backgroundColor: '#282a30', flex: 1 }]}
+                onPress={() => setShowAuthModal(false)}
+                disabled={authSubmitting}
+              >
+                <Text style={{ color: C.textMuted, fontWeight: '600' }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[s.modalBtn, { backgroundColor: C.primary, flex: 1, flexDirection: 'row', justifyContent: 'center', gap: 6 }]}
+                onPress={handleEmailAuth}
+                disabled={authSubmitting}
+              >
+                {authSubmitting ? <ActivityIndicator size="small" color="#0d0096" /> : null}
+                <Text style={{ color: '#0d0096', fontWeight: '700' }}>
+                  {authMode === 'signup' ? 'Create Account' : 'Sign In'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 14 }}>
+              <TouchableOpacity
+                onPress={() => {
+                  setAuthMode(authMode === 'signin' ? 'signup' : 'signin');
+                  setAuthErr('');
+                }}
+                disabled={authSubmitting}
+              >
+                <Text style={{ color: C.secondary, fontSize: 13, fontWeight: '600' }}>
+                  {authMode === 'signin' ? 'New here? Create account' : 'Already have an account? Sign in'}
+                </Text>
+              </TouchableOpacity>
+              {authMode === 'signin' && (
+                <TouchableOpacity onPress={handlePasswordReset} disabled={authSubmitting}>
+                  <Text style={{ color: C.textDim, fontSize: 13 }}>Forgot?</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
       {/* Reset Confirmation Modal */}
       <Modal visible={showResetModal} transparent animationType="fade">
         <Pressable style={s.modalOverlay} onPress={() => !loading && setShowResetModal(false)}>
@@ -230,7 +517,12 @@ export default function ProfileScreen({ navigation }) {
                   <Text style={{ color: C.textDim, marginBottom: 4 }}>• Notification & Export history</Text>
                   <Text style={{ color: C.textDim, marginBottom: 4 }}>• Profile & App preferences</Text>
                 </View>
-                <Text style={[s.modalSub, { color: C.textPrimary, fontWeight: '600' }]}>This action cannot be undone.</Text>
+                <Text style={[s.modalSub, { color: C.textPrimary, fontWeight: '600', marginBottom: 8 }]}>This will clear all local data on this phone.</Text>
+                <Text style={{ color: C.tertiary, fontSize: 12, lineHeight: 18, marginBottom: 8 }}>
+                  {user
+                    ? 'Your cloud backup will remain safe. Sign in again after resetting to restore it or start fresh.'
+                    : 'Tip: Sign in to Cloud Backup first if you want to restore your rides later.'}
+                </Text>
                 
                 <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
                   <TouchableOpacity

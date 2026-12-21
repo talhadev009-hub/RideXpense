@@ -2,12 +2,14 @@ import React, { useState, useRef, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, TouchableWithoutFeedback, Keyboard,
   StyleSheet, Dimensions, Animated, Easing, Image, Alert, ActivityIndicator,
-  KeyboardAvoidingView, ScrollView, Platform
+  KeyboardAvoidingView, ScrollView, Platform, Modal, Pressable
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
+import { trackEvent } from '../services/analytics';
+import { Feather, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useProfile } from '../context/ProfileContext';
+import { useAuth } from '../context/AuthContext';
 const W = Dimensions.get('window').width;
 const H = Dimensions.get('window').height;
 
@@ -56,8 +58,14 @@ function ProgressDots({ total, current }) {
 
 export default function OnboardingScreen({ onDone }) {
   const { setProfile, pickImage, profileImage } = useProfile();
+  const { signInWithGoogle, signInWithEmail } = useAuth();
   const [step, setStep]       = useState(0);
   const [name, setName]       = useState('');
+  const [showRestoreAuth, setShowRestoreAuth] = useState(false);
+  const [restoreEmail, setRestoreEmail] = useState('');
+  const [restorePassword, setRestorePassword] = useState('');
+  const [restoreLoading, setRestoreLoading] = useState(false);
+  const [restoreErr, setRestoreErr] = useState('');
   
   const isValidName = name.trim().length > 0 && /[A-Za-z]/.test(name);
   const handleNameSubmit = () => {
@@ -110,6 +118,10 @@ export default function OnboardingScreen({ onDone }) {
       platforms: finalPlatforms,
     }));
     setProfile({ name, vehicle, platforms: finalPlatforms });
+    trackEvent('onboarding_completed', {
+      vehicle,
+      platforms_count: finalPlatforms.length,
+    });
     fadeTransition(4);
   };
 
@@ -132,6 +144,38 @@ export default function OnboardingScreen({ onDone }) {
         Animated.timing(screenFade, { toValue: 0, duration: 500, useNativeDriver: true }),
       ]).start(() => onDone());
     }, 400);
+  };
+
+  const handleRestoreGoogle = async () => {
+    setRestoreErr('');
+    setRestoreLoading(true);
+    try {
+      await signInWithGoogle();
+      setShowRestoreAuth(false);
+    } catch (e) {
+      if (e?.message && e.message !== 'Sign-in cancelled.') {
+        setRestoreErr(e.message);
+      }
+    } finally {
+      setRestoreLoading(false);
+    }
+  };
+
+  const handleRestoreEmail = async () => {
+    setRestoreErr('');
+    if (!restoreEmail.trim() || !restorePassword) {
+      setRestoreErr('Please enter your email and password.');
+      return;
+    }
+    setRestoreLoading(true);
+    try {
+      await signInWithEmail(restoreEmail, restorePassword);
+      setShowRestoreAuth(false);
+    } catch (e) {
+      setRestoreErr(e?.message || 'Sign-in failed.');
+    } finally {
+      setRestoreLoading(false);
+    }
   };
 
   const vehicleIcon = vehicle === 'bike' ? 'motorbike' : 'car';
@@ -174,6 +218,19 @@ export default function OnboardingScreen({ onDone }) {
               <TouchableOpacity style={s.primaryBtn} onPress={() => fadeTransition(1)}>
                 <Text style={s.primaryBtnTxt}>Get Started</Text>
                 <Feather name="arrow-right" size={18} color="#0d0096" />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={s.restoreLinkBtn}
+                activeOpacity={0.8}
+                onPress={() => {
+                  setRestoreEmail('');
+                  setRestorePassword('');
+                  setRestoreErr('');
+                  setShowRestoreAuth(true);
+                }}
+              >
+                <Feather name="cloud" size={15} color={C.primary} />
+                <Text style={s.restoreLinkTxt}>Already have a backup? Sign in to restore</Text>
               </TouchableOpacity>
               <ProgressDots total={4} current={0} />
             </View>
@@ -465,12 +522,141 @@ export default function OnboardingScreen({ onDone }) {
 
         </Animated.View>
       </TouchableWithoutFeedback>
+
+      {/* Sign In to Restore Cloud Backup Modal */}
+      <Modal visible={showRestoreAuth} transparent animationType="fade">
+        <Pressable style={s.restoreModalOverlay} onPress={() => !restoreLoading && setShowRestoreAuth(false)}>
+          <Pressable style={s.restoreModalCard} onPress={e => e.stopPropagation()}>
+            <Text style={s.restoreModalTitle}>Restore Cloud Backup</Text>
+            <Text style={s.restoreModalSub}>
+              Sign in with your backup account to find and restore your rides.
+            </Text>
+
+            <TouchableOpacity
+              style={[s.restoreModalBtn, { backgroundColor: '#ffffff', flexDirection: 'row', justifyContent: 'center', gap: 10, marginBottom: 14 }]}
+              onPress={handleRestoreGoogle}
+              disabled={restoreLoading}
+            >
+              <Ionicons name="logo-google" size={18} color="#111319" />
+              <Text style={{ color: '#111319', fontWeight: '700', fontSize: 14 }}>Continue with Google</Text>
+            </TouchableOpacity>
+
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 14 }}>
+              <View style={{ flex: 1, height: 1, backgroundColor: C.border }} />
+              <Text style={{ color: C.textMuted, fontSize: 12, marginHorizontal: 10 }}>or with email</Text>
+              <View style={{ flex: 1, height: 1, backgroundColor: C.border }} />
+            </View>
+
+            <TextInput
+              style={s.restoreModalInput}
+              value={restoreEmail}
+              onChangeText={setRestoreEmail}
+              placeholder="Email address"
+              placeholderTextColor={C.textDim}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoCorrect={false}
+              editable={!restoreLoading}
+            />
+            <TextInput
+              style={s.restoreModalInput}
+              value={restorePassword}
+              onChangeText={setRestorePassword}
+              placeholder="Password"
+              placeholderTextColor={C.textDim}
+              secureTextEntry
+              autoCapitalize="none"
+              editable={!restoreLoading}
+              onSubmitEditing={handleRestoreEmail}
+            />
+
+            {restoreErr ? (
+              <Text style={{ color: '#ffb4ab', fontSize: 12, marginBottom: 10 }}>{restoreErr}</Text>
+            ) : null}
+
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
+              <TouchableOpacity
+                style={[s.restoreModalBtn, { backgroundColor: C.surfaceHigh, flex: 1 }]}
+                onPress={() => setShowRestoreAuth(false)}
+                disabled={restoreLoading}
+              >
+                <Text style={{ color: C.textMuted, fontWeight: '600' }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[s.restoreModalBtn, { backgroundColor: C.primary, flex: 1, flexDirection: 'row', justifyContent: 'center', gap: 6 }]}
+                onPress={handleRestoreEmail}
+                disabled={restoreLoading}
+              >
+                {restoreLoading ? <ActivityIndicator size="small" color="#0d0096" /> : null}
+                <Text style={{ color: '#0d0096', fontWeight: '700' }}>Sign In</Text>
+              </TouchableOpacity>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </SafeAreaView>
   );
 }
 
 const s = StyleSheet.create({
   bg: { flex: 1, backgroundColor: C.bg },
+  restoreLinkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 10,
+    marginTop: 4,
+  },
+  restoreLinkTxt: {
+    color: C.primary,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  restoreModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.68)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 22,
+  },
+  restoreModalCard: {
+    width: '100%',
+    maxWidth: 380,
+    backgroundColor: C.surface,
+    borderRadius: 22,
+    padding: 22,
+    borderWidth: 1,
+    borderColor: C.border,
+  },
+  restoreModalTitle: {
+    fontSize: 19,
+    fontWeight: '800',
+    color: C.text,
+    marginBottom: 6,
+  },
+  restoreModalSub: {
+    fontSize: 13,
+    color: C.textMuted,
+    marginBottom: 16,
+    lineHeight: 19,
+  },
+  restoreModalInput: {
+    fontSize: 15,
+    color: C.text,
+    backgroundColor: C.bg,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: C.border,
+  },
+  restoreModalBtn: {
+    borderRadius: 12,
+    paddingVertical: 13,
+    alignItems: 'center',
+  },
 
   backBtn: {
     position: 'absolute', top: 56, left: 20, zIndex: 10,

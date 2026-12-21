@@ -1,0 +1,55 @@
+{
+  "project_info": {
+    "project_number": "717755980782",
+    "project_id": "ridexpense-9f410",
+    "storage_bucket": "ridexpense-9f410.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:717755980782:android:52d22b6dcf2e2c3ed38cff",
+        "android_client_info": {
+          "package_name": "com.talhalabs.ridexpense"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "717755980782-khuk4afgamihfe1ovtjg9ksc8mci86g8.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.talhalabs.ridexpense",
+            "certificate_hash": "f206e97a42dd05e1b11261ffd292c7d4b561bcc2"
+          }
+        },
+        {
+          "client_id": "717755980782-uupbl9qao08eqv74e611am7n4hbjjueu.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.talhalabs.ridexpense",
+            "certificate_hash": "c0c243a57debe6d634318d6bec34402e119b68a9"
+          }
+        },
+        {
+          "client_id": "717755980782-pu7s978n2lbdsjol429h1nqtlntvom52.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDHaQ3ySu1_BApK3ZA1iTKL5yBSqAXB6gk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "717755980782-pu7s978n2lbdsjol429h1nqtlntvom52.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

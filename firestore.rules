@@ -1,0 +1,247 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model (RideXpense - Standard edition (default) DB)
+// ===============================================================
+//
+// Strictly user-owned, per-user isolated data model under /users/{userId}:
+//
+// 1. Document: users/{userId}/meta/profile
+//    Document ID: profile (singleton per user)
+//    Allowed Fields:
+//      - name: string (required, 1..25 chars) - driver display name
+//      - vehicle: string (required, 'car' | 'bike') - driver vehicle type
+//      - platforms: list (optional, size <= 10) - ride-hailing platforms
+//      - updatedAt: string (1..64 chars) | timestamp (optional) - last update time
+//      - expireAt: timestamp | null (optional) - Firestore TTL timestamp for deferred deletion
+//
+// 2. Document: users/{userId}/meta/settings
+//    Document ID: settings (singleton per user)
+//    Allowed Fields:
+//      - reportPreferences: map (optional, <= 20 keys) - report export toggles
+//      - notificationSettings: map (optional, <= 20 keys) - notification preferences
+//      - updatedAt: string (1..64 chars) | timestamp (optional) - last update time
+//      - expireAt: timestamp | null (optional) - Firestore TTL timestamp for deferred deletion
+//
+// 3. Document: users/{userId}/meta/backupState
+//    Document ID: backupState (singleton per user)
+//    Allowed Fields:
+//      - status: string (required, 'active' | 'pending_deletion') - cloud backup lifecycle state
+//      - refusedAt: string (1..64 chars) | timestamp (optional) - when user declined cloud restore
+//      - deleteAfter: string (1..64 chars) | timestamp (optional) - scheduled deferred deletion time
+//      - expireAt: timestamp | null (optional) - Firestore TTL timestamp for deferred deletion
+//      - updatedAt: string (1..64 chars) | timestamp (optional) - last update time
+//
+// 4. Collection: users/{userId}/entries/{entryId}
+//    Document ID: {entryId} (client-generated entry ID, 1..64 chars)
+//    Allowed Fields:
+//      - id: string (required, immutable, must equal entryId, 1..64 chars)
+//      - type: string (required, 'income' | 'expense')
+//      - amount: number (required, > 0 and <= 100000000)
+//      - category: string (required, 1..40 chars)
+//      - date: string (required, YYYY-MM-DD, matches ^[0-9]{4}-[0-9]{2}-[0-9]{2}$)
+//      - note: string (optional, 0..200 chars)
+//      - updatedAt: string (1..64 chars) | timestamp (optional) - last update time
+//      - expireAt: timestamp | null (optional) - Firestore TTL timestamp for deferred deletion
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the path scoped by userId
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Verify uid field (if ever present) matches the authenticated user on create
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    // Verify uid field (if ever present) is not modified on update
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Validate that the document contains only the allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that all required fields exist
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that immutable fields are not modified on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate string length bounds
+    function validStringLength(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // Validate optional string field length bounds
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) || validStringLength(data[field], minLen, maxLen);
+    }
+
+    // Validate list type and maximum size
+    function isValidList(listVal, maxSize) {
+      return listVal is list && listVal.size() <= maxSize;
+    }
+
+    // Validate optional timestamp or ISO date string (1..64 chars)
+    function isValidOptionalTimestampOrString(data, field) {
+      return !(field in data) ||
+        (data[field] is timestamp) ||
+        validStringLength(data[field], 1, 64);
+    }
+
+    // Validate optional updatedAt (ISO string <= 64 chars or Firestore timestamp)
+    function isValidOptionalUpdatedAt(data) {
+      return isValidOptionalTimestampOrString(data, 'updatedAt');
+    }
+
+    // Validate optional expireAt (Firestore timestamp or null, used for TTL deferred deletion)
+    function isValidOptionalExpireAt(data) {
+      return !('expireAt' in data) ||
+        data.expireAt == null ||
+        data.expireAt is timestamp;
+    }
+
+    // Validate YYYY-MM-DD date string format
+    function isValidYmdDate(dateStr) {
+      return dateStr is string &&
+        dateStr.size() == 10 &&
+        dateStr.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    // ===============================================================
+    // Domain Validators (Called on BOTH create and update)
+    // ===============================================================
+
+    function isValidProfile(data) {
+      return hasOnlyAllowedFields(['name', 'vehicle', 'platforms', 'updatedAt', 'expireAt']) &&
+        hasRequiredFields(['name', 'vehicle']) &&
+        validStringLength(data.name, 1, 25) &&
+        data.vehicle is string &&
+        data.vehicle in ['car', 'bike'] &&
+        (!('platforms' in data) || isValidList(data.platforms, 10)) &&
+        isValidOptionalUpdatedAt(data) &&
+        isValidOptionalExpireAt(data);
+    }
+
+    function isValidReportPreferencesMap(prefs) {
+      return prefs is map &&
+        prefs.keys().size() <= 20 &&
+        (!('showProfilePhoto' in prefs) || prefs.showProfilePhoto is bool) &&
+        (!('showDriverType' in prefs) || prefs.showDriverType is bool) &&
+        (!('showPlatform' in prefs) || prefs.showPlatform is bool);
+    }
+
+    function isValidNotificationSettingsMap(notifSettings) {
+      return notifSettings is map &&
+        notifSettings.keys().size() <= 20 &&
+        (!('pushNotificationsEnabled' in notifSettings) || notifSettings.pushNotificationsEnabled is bool) &&
+        (!('inAppNotificationsEnabled' in notifSettings) || notifSettings.inAppNotificationsEnabled is bool) &&
+        (!('incomeReminders' in notifSettings) || notifSettings.incomeReminders is bool) &&
+        (!('expenseReminders' in notifSettings) || notifSettings.expenseReminders is bool) &&
+        (!('monthlyInsights' in notifSettings) || notifSettings.monthlyInsights is bool) &&
+        (!('exportConfirmations' in notifSettings) || notifSettings.exportConfirmations is bool);
+    }
+
+    function isValidSettings(data) {
+      return hasOnlyAllowedFields(['reportPreferences', 'notificationSettings', 'updatedAt', 'expireAt']) &&
+        (!('reportPreferences' in data) || isValidReportPreferencesMap(data.reportPreferences)) &&
+        (!('notificationSettings' in data) || isValidNotificationSettingsMap(data.notificationSettings)) &&
+        isValidOptionalUpdatedAt(data) &&
+        isValidOptionalExpireAt(data);
+    }
+
+    function isValidBackupState(data) {
+      return hasOnlyAllowedFields(['status', 'refusedAt', 'deleteAfter', 'expireAt', 'updatedAt']) &&
+        hasRequiredFields(['status']) &&
+        data.status is string &&
+        data.status in ['active', 'pending_deletion'] &&
+        isValidOptionalTimestampOrString(data, 'refusedAt') &&
+        isValidOptionalTimestampOrString(data, 'deleteAfter') &&
+        isValidOptionalExpireAt(data) &&
+        isValidOptionalUpdatedAt(data);
+    }
+
+    function isValidEntry(data, entryId) {
+      return hasOnlyAllowedFields(['id', 'type', 'amount', 'category', 'date', 'note', 'updatedAt', 'expireAt']) &&
+        hasRequiredFields(['id', 'type', 'amount', 'category', 'date']) &&
+        validStringLength(data.id, 1, 64) &&
+        data.id == entryId &&
+        data.type is string &&
+        data.type in ['income', 'expense'] &&
+        data.amount is number &&
+        data.amount > 0 &&
+        data.amount <= 100000000 &&
+        validStringLength(data.category, 1, 40) &&
+        isValidYmdDate(data.date) &&
+        isValidOptionalString(data, 'note', 0, 200) &&
+        isValidOptionalUpdatedAt(data) &&
+        isValidOptionalExpireAt(data);
+    }
+
+    // ===============================================================
+    // Collection & Document Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      // User profile singleton document
+      match /meta/profile {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && uidUnchanged() && isValidProfile(request.resource.data);
+        allow update: if isOwner(userId) && uidNotModified() && isValidProfile(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+
+      // User settings singleton document
+      match /meta/settings {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && uidUnchanged() && isValidSettings(request.resource.data);
+        allow update: if isOwner(userId) && uidNotModified() && isValidSettings(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+
+      // User cloud backup restore & deferred deletion state singleton document
+      match /meta/backupState {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && uidUnchanged() && isValidBackupState(request.resource.data);
+        allow update: if isOwner(userId) && uidNotModified() && isValidBackupState(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+
+      // User income/expense transaction entries
+      match /entries/{entryId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && uidUnchanged() && isValidEntry(request.resource.data, entryId);
+        allow update: if isOwner(userId) && uidNotModified() && areImmutableFieldsUnchanged(['id']) && isValidEntry(request.resource.data, entryId);
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    // Default deny for all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

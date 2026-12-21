@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { DarkTheme, NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import * as Notifications from 'expo-notifications';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -20,9 +20,12 @@ import ReportPreferencesScreen from './screens/ReportPreferencesScreen';
 import NotificationPreferencesScreen from './screens/NotificationPreferencesScreen';
 import OnboardingScreen from './screens/OnboardingScreen';
 import { MonthProvider } from './context/MonthContext';
+import { AuthProvider } from './context/AuthContext';
 import { NotificationProvider } from './context/NotificationContext';
 import { ProfileProvider } from './context/ProfileContext';
+import { trackScreen } from './services/analytics';
 import CustomTabBar from './components/CustomTabBar';
+import CloudRestoreModal from './components/CloudRestoreModal';
 
 
 const NAV_THEME = {
@@ -76,6 +79,7 @@ function MainTabs() {
 
 export default function App() {
   const [status, setStatus] = useState('loading'); // 'loading' | 'onboarding' | 'main'
+  const routeNameRef = useRef(null);
 
   useEffect(() => {
     const check = async () => {
@@ -107,7 +111,11 @@ export default function App() {
 
   useEffect(() => {
     const sub = DeviceEventEmitter.addListener('RESET_APP', () => setStatus('onboarding'));
-    return () => sub.remove();
+    const restoreSub = DeviceEventEmitter.addListener('CLOUD_BACKUP_RESTORED', () => setStatus('main'));
+    return () => {
+      sub.remove();
+      restoreSub.remove();
+    };
   }, []);
 
   useEffect(() => {
@@ -145,43 +153,64 @@ export default function App() {
 />
 
       <MonthProvider>
-        <ProfileProvider>
-          <NotificationProvider>
-            <NavigationContainer ref={navigationRef} theme={NAV_THEME}>
-              <Stack.Navigator
-                screenOptions={{
-                  headerShown: false,
-                  animation: 'slide_from_right',
-                  gestureEnabled: true,
-                  freezeOnBlur: false,
-                  contentStyle: { backgroundColor: '#0f1117' },
+        <AuthProvider>
+          <ProfileProvider>
+            <NotificationProvider>
+              <NavigationContainer
+                ref={navigationRef}
+                theme={NAV_THEME}
+                onReady={() => {
+                  const current = navigationRef.getCurrentRoute()?.name;
+                  if (current) {
+                    routeNameRef.current = current;
+                    trackScreen(current);
+                  }
+                }}
+                onStateChange={() => {
+                  const prev = routeNameRef.current;
+                  const current = navigationRef.getCurrentRoute()?.name;
+                  if (current && current !== prev) {
+                    routeNameRef.current = current;
+                    trackScreen(current);
+                  }
                 }}
               >
-                {status === 'onboarding' ? (
-                  <Stack.Screen name="Onboarding">
-                    {props => (
-                      <OnboardingScreen
-                        {...props}
-                        onDone={() => setStatus('main')}
-                      />
-                    )}
-                  </Stack.Screen>
-                ) : (
-                  <>
-                    <Stack.Screen name="Main" component={MainTabs} />
-                    <Stack.Screen name="AppHub" component={AppHubScreen} options={SECONDARY_SCREEN_OPTIONS} />
-                    <Stack.Screen name="Notifications" component={NotificationsScreen} options={SECONDARY_SCREEN_OPTIONS} />
-                    <Stack.Screen name="ExportCenter" component={ExportScreen} options={SECONDARY_SCREEN_OPTIONS} />
-                    <Stack.Screen name="ReportPreferences" component={ReportPreferencesScreen} options={SECONDARY_SCREEN_OPTIONS} />
-                    <Stack.Screen name="NotificationPreferences" component={NotificationPreferencesScreen} options={SECONDARY_SCREEN_OPTIONS} />
-                    <Stack.Screen name="UtilityInfo" component={UtilityInfoScreen} options={SECONDARY_SCREEN_OPTIONS} />
-                    <Stack.Screen name="InsightDetail" component={InsightDetailScreen} options={SECONDARY_SCREEN_OPTIONS} />
-                  </>
-                )}
-              </Stack.Navigator>
-            </NavigationContainer>
-          </NotificationProvider>
-        </ProfileProvider>
+                <Stack.Navigator
+                  screenOptions={{
+                    headerShown: false,
+                    animation: 'slide_from_right',
+                    gestureEnabled: true,
+                    freezeOnBlur: false,
+                    contentStyle: { backgroundColor: '#0f1117' },
+                  }}
+                >
+                  {status === 'onboarding' ? (
+                    <Stack.Screen name="Onboarding">
+                      {props => (
+                        <OnboardingScreen
+                          {...props}
+                          onDone={() => setStatus('main')}
+                        />
+                      )}
+                    </Stack.Screen>
+                  ) : (
+                    <>
+                      <Stack.Screen name="Main" component={MainTabs} />
+                      <Stack.Screen name="AppHub" component={AppHubScreen} options={SECONDARY_SCREEN_OPTIONS} />
+                      <Stack.Screen name="Notifications" component={NotificationsScreen} options={SECONDARY_SCREEN_OPTIONS} />
+                      <Stack.Screen name="ExportCenter" component={ExportScreen} options={SECONDARY_SCREEN_OPTIONS} />
+                      <Stack.Screen name="ReportPreferences" component={ReportPreferencesScreen} options={SECONDARY_SCREEN_OPTIONS} />
+                      <Stack.Screen name="NotificationPreferences" component={NotificationPreferencesScreen} options={SECONDARY_SCREEN_OPTIONS} />
+                      <Stack.Screen name="UtilityInfo" component={UtilityInfoScreen} options={SECONDARY_SCREEN_OPTIONS} />
+                      <Stack.Screen name="InsightDetail" component={InsightDetailScreen} options={SECONDARY_SCREEN_OPTIONS} />
+                    </>
+                  )}
+                </Stack.Navigator>
+              </NavigationContainer>
+              <CloudRestoreModal />
+            </NotificationProvider>
+          </ProfileProvider>
+        </AuthProvider>
       </MonthProvider>
     </SafeAreaProvider>
   );

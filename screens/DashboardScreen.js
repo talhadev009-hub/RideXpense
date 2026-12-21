@@ -1,7 +1,7 @@
 import React, { useState, useCallback, useRef, useContext, useMemo } from 'react';
 import {
   View, Text, ScrollView, StyleSheet, TouchableOpacity,
-  Dimensions, Animated, PanResponder, Pressable
+  Dimensions, Animated, PanResponder, Pressable, DeviceEventEmitter
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -210,6 +210,13 @@ export default function DashboardScreen({ navigation }) {
   }, []);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  React.useEffect(() => {
+    const sub = DeviceEventEmitter.addListener('CLOUD_DATA_SYNCED', () => {
+      load();
+    });
+    return () => sub.remove();
+  }, [load]);
 
   const changeMonth = (d) => {
     let nm = selectedMonth + d, ny = selectedYear;

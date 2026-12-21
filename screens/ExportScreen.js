@@ -23,6 +23,7 @@ import * as Print from 'expo-print';
 import { captureRef } from 'react-native-view-shot';
 import { Feather } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
+import { trackEvent } from '../services/analytics';
 import Svg, {
   Circle,
   Defs,
@@ -1496,6 +1497,7 @@ export default function ExportScreen({ navigation, route }) {
         ctaLabel: null,
         metadata: { type: 'export', timestamp: now.toISOString() },
       }).catch(() => {});
+      trackEvent('report_exported', { format: 'jpg' });
     } catch (error) {
       Alert.alert('Share failed', error?.message || 'Unable to share this report right now.');
     } finally {
@@ -1544,6 +1546,7 @@ export default function ExportScreen({ navigation, route }) {
         ctaLabel: null,
         metadata: { type: 'export', timestamp: now.toISOString() },
       }).catch(() => {});
+      trackEvent('report_exported', { format: 'pdf' });
     } catch (error) {
       Alert.alert('PDF Export failed', error?.message || 'Unable to generate PDF right now.');
     } finally {
