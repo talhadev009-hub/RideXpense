@@ -2,12 +2,14 @@ import React, { useState, useContext } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Switch, Modal, Pressable, TextInput, Image, Alert, ActivityIndicator, ScrollView, Platform, DeviceEventEmitter } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Feather, Ionicons } from '@expo/vector-icons';
+import { Feather, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Notifications from 'expo-notifications';
 import { useProfile } from '../context/ProfileContext';
 import { useAuth } from '../context/AuthContext';
 import { useNotifications } from '../context/NotificationContext';
 import { MonthContext } from '../context/MonthContext';
+import ProfileAvatar, { GENDER_OPTIONS, getGenderLabel } from '../components/Avatar';
+import AvatarPickerModal from '../components/AvatarPickerModal';
 
 const C = {
   bg: '#111319',
@@ -24,7 +26,7 @@ const C = {
 
 export default function ProfileScreen({ navigation }) {
   const insets = useSafeAreaInsets();
-  const { profile, updateName, pickImage, profileImage, setProfile, setProfileImage, updateReportPreferences } = useProfile();
+  const { profile, updateName, updateGender, updateVehicle, updatePlatforms, pickImage, selectAvatar, clearProfileImage, profileImage, setProfile, setProfileImage, updateReportPreferences } = useProfile();
   const {
     user,
     syncStatus,
@@ -40,6 +42,12 @@ export default function ProfileScreen({ navigation }) {
   const { resetNotificationState, refreshNotifications } = useNotifications();
   const { setMonth, setYear } = useContext(MonthContext);
   const [showNameModal, setShowNameModal] = useState(false);
+  const [showAvatarModal, setShowAvatarModal] = useState(false);
+  const [showGenderModal, setShowGenderModal] = useState(false);
+  const [showVehicleModal, setShowVehicleModal] = useState(false);
+  const [showPlatformsModal, setShowPlatformsModal] = useState(false);
+  const [tempPlatforms, setTempPlatforms] = useState([]);
+  const [tempCustomPlatform, setTempCustomPlatform] = useState('');
   const [tempName, setTempName] = useState(profile?.name || 'Driver');
 
   const [showAuthModal, setShowAuthModal] = useState(false);
@@ -64,6 +72,33 @@ export default function ProfileScreen({ navigation }) {
 
   const handlePickImage = async () => {
     await pickImage();
+  };
+
+  const STANDARD_PLATFORMS = ['InDriver', 'Yango', 'Uber'];
+
+  const openPlatformsModal = () => {
+    const existing = Array.isArray(profile?.platforms) ? profile.platforms : [];
+    const custom = existing.find((p) => !STANDARD_PLATFORMS.includes(p)) || '';
+    const selected = existing.filter((p) => STANDARD_PLATFORMS.includes(p));
+    if (custom) selected.push('Other');
+    setTempPlatforms(selected);
+    setTempCustomPlatform(custom);
+    setShowPlatformsModal(true);
+  };
+
+  const toggleTempPlatform = (key) => {
+    setTempPlatforms((prev) =>
+      prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]
+    );
+  };
+
+  const handleSavePlatforms = async () => {
+    const finalList = tempPlatforms.filter((p) => p !== 'Other');
+    if (tempPlatforms.includes('Other') && tempCustomPlatform.trim()) {
+      finalList.push(tempCustomPlatform.trim());
+    }
+    await updatePlatforms(finalList);
+    setShowPlatformsModal(false);
   };
 
   const openAuthModal = () => {
@@ -214,14 +249,14 @@ export default function ProfileScreen({ navigation }) {
         {/* Profile Info Section */}
         <View style={s.sectionCard}>
           <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 16 }}>
-            <TouchableOpacity onPress={handlePickImage} style={s.avatarWrap} activeOpacity={0.85}>
-              {profileImage ? (
-                <Image source={{ uri: profileImage }} style={s.avatarImg} />
-              ) : (
-                <View style={s.avatarPlaceholder}>
-                  <Text style={s.avatarText}>{initials}</Text>
-                </View>
-              )}
+            <TouchableOpacity onPress={() => setShowAvatarModal(true)} style={s.avatarWrap} activeOpacity={0.85}>
+              <ProfileAvatar
+                source={profileImage}
+                name={profile?.name}
+                size={64}
+                borderWidth={1}
+                borderColor="#3a3c46"
+              />
               <View style={s.avatarEditIcon}>
                 <Ionicons name="camera" size={14} color="#000" />
               </View>
@@ -242,6 +277,47 @@ export default function ProfileScreen({ navigation }) {
             </View>
             <Text style={s.actionText}>Change Name</Text>
             <Feather name="chevron-right" size={18} color={C.textDim} style={{ marginLeft: 'auto' }} />
+          </TouchableOpacity>
+
+          <TouchableOpacity style={s.actionRow} onPress={() => setShowGenderModal(true)}>
+            <View style={[s.actionIconWrap, { backgroundColor: 'rgba(164, 201, 255, 0.12)' }]}>
+              <MaterialCommunityIcons name="account-outline" size={19} color={C.secondary} />
+            </View>
+            <Text style={s.actionText}>Gender</Text>
+            <Text style={{ fontSize: 13, color: C.textDim, marginLeft: 'auto', marginRight: 6 }}>
+              {getGenderLabel(profile?.gender) || 'Prefer not to say'}
+            </Text>
+            <Feather name="chevron-right" size={18} color={C.textDim} />
+          </TouchableOpacity>
+
+          <TouchableOpacity style={s.actionRow} onPress={() => setShowVehicleModal(true)}>
+            <View style={[s.actionIconWrap, { backgroundColor: 'rgba(77, 224, 130, 0.12)' }]}>
+              <MaterialCommunityIcons
+                name={profile?.vehicle === 'bike' ? 'motorbike' : 'car'}
+                size={19}
+                color={C.tertiary}
+              />
+            </View>
+            <Text style={s.actionText}>Vehicle</Text>
+            <Text style={{ fontSize: 13, color: C.textDim, marginLeft: 'auto', marginRight: 6 }}>
+              {profile?.vehicle === 'bike' ? 'Bike Rider' : 'Car Driver'}
+            </Text>
+            <Feather name="chevron-right" size={18} color={C.textDim} />
+          </TouchableOpacity>
+
+          <TouchableOpacity style={s.actionRow} onPress={openPlatformsModal}>
+            <View style={[s.actionIconWrap, { backgroundColor: 'rgba(192, 193, 255, 0.12)' }]}>
+              <MaterialCommunityIcons name="apps" size={19} color={C.primary} />
+            </View>
+            <Text style={s.actionText}>Ride Platforms</Text>
+            <Text
+              style={{ fontSize: 13, color: C.textDim, marginLeft: 'auto', marginRight: 6, maxWidth: 130 }}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {profile?.platforms?.length ? profile.platforms.join(', ') : 'None'}
+            </Text>
+            <Feather name="chevron-right" size={18} color={C.textDim} />
           </TouchableOpacity>
         </View>
 
@@ -344,6 +420,21 @@ export default function ProfileScreen({ navigation }) {
             <Text style={s.actionText}>Notifications</Text>
             <Feather name="chevron-right" size={18} color={C.textDim} style={{ marginLeft: 'auto' }} />
           </TouchableOpacity>
+
+          <TouchableOpacity
+            style={s.actionRow}
+            activeOpacity={0.7}
+            onPress={() => {
+              navigation.navigate('Dashboard');
+              setTimeout(() => DeviceEventEmitter.emit('OPEN_APP_TUTORIAL'), 250);
+            }}
+          >
+            <View style={[s.actionIconWrap, { backgroundColor: 'rgba(164, 201, 255, 0.12)' }]}>
+              <Feather name="book-open" size={18} color={C.secondary} />
+            </View>
+            <Text style={s.actionText}>App Tutorial</Text>
+            <Feather name="chevron-right" size={18} color={C.textDim} style={{ marginLeft: 'auto' }} />
+          </TouchableOpacity>
         </View>
 
         {/* Danger Zone */}
@@ -367,6 +458,196 @@ export default function ProfileScreen({ navigation }) {
         </View>
 
       </ScrollView>
+
+      {/* Avatar Picker Modal */}
+      <AvatarPickerModal
+        visible={showAvatarModal}
+        currentSource={profileImage}
+        defaultCategory={profile?.gender}
+        onClose={() => setShowAvatarModal(false)}
+        onSelectAvatar={(id) => selectAvatar(id)}
+        onPickGallery={handlePickImage}
+        onClear={() => clearProfileImage()}
+      />
+
+      {/* Gender Picker Modal */}
+      <Modal visible={showGenderModal} transparent animationType="fade" onRequestClose={() => setShowGenderModal(false)}>
+        <Pressable style={s.modalOverlay} onPress={() => setShowGenderModal(false)}>
+          <Pressable style={s.modalCard} onPress={e => e.stopPropagation()}>
+            <Text style={s.modalTitle}>Select Gender</Text>
+            <Text style={s.modalSub}>Optional — helps personalize your avatar options</Text>
+
+            <View style={{ gap: 10 }}>
+              {GENDER_OPTIONS.map((opt) => {
+                const selected = (profile?.gender || 'prefer_not_to_say') === opt.key;
+                return (
+                  <TouchableOpacity
+                    key={opt.key}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 12,
+                      paddingVertical: 14,
+                      paddingHorizontal: 14,
+                      borderRadius: 14,
+                      backgroundColor: selected ? 'rgba(192, 193, 255, 0.14)' : C.bg,
+                      borderWidth: 1,
+                      borderColor: selected ? C.primary : C.surfaceHigh,
+                    }}
+                    activeOpacity={0.82}
+                    onPress={async () => {
+                      await updateGender(opt.key);
+                      setShowGenderModal(false);
+                    }}
+                  >
+                    <MaterialCommunityIcons
+                      name={opt.icon}
+                      size={20}
+                      color={selected ? C.primary : C.textMuted}
+                    />
+                    <Text style={{ fontSize: 15, fontWeight: selected ? '700' : '500', color: C.textPrimary, flex: 1 }}>
+                      {opt.label}
+                    </Text>
+                    {selected ? (
+                      <Ionicons name="checkmark-circle" size={20} color={C.primary} />
+                    ) : null}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <TouchableOpacity
+              style={[s.modalBtn, { backgroundColor: '#282a30', marginTop: 14 }]}
+              onPress={() => setShowGenderModal(false)}
+            >
+              <Text style={{ color: C.textMuted, fontWeight: '600' }}>Close</Text>
+            </TouchableOpacity>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Vehicle Picker Modal */}
+      <Modal visible={showVehicleModal} transparent animationType="fade" onRequestClose={() => setShowVehicleModal(false)}>
+        <Pressable style={s.modalOverlay} onPress={() => setShowVehicleModal(false)}>
+          <Pressable style={s.modalCard} onPress={e => e.stopPropagation()}>
+            <Text style={s.modalTitle}>Select Vehicle</Text>
+            <Text style={s.modalSub}>Expense categories (Car Wash vs Puncture) sync automatically</Text>
+
+            <View style={{ gap: 10 }}>
+              {[
+                { key: 'car', label: 'Car Driver', sub: 'Fuel, Maintenance, Food, Car Wash, Other', icon: 'car' },
+                { key: 'bike', label: 'Bike Rider', sub: 'Fuel, Maintenance, Food, Puncture, Other', icon: 'motorbike' },
+              ].map((opt) => {
+                const selected = (profile?.vehicle || 'car') === opt.key;
+                return (
+                  <TouchableOpacity
+                    key={opt.key}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 12,
+                      paddingVertical: 14,
+                      paddingHorizontal: 14,
+                      borderRadius: 14,
+                      backgroundColor: selected ? 'rgba(192, 193, 255, 0.14)' : C.bg,
+                      borderWidth: 1,
+                      borderColor: selected ? C.primary : C.surfaceHigh,
+                    }}
+                    activeOpacity={0.82}
+                    onPress={async () => {
+                      await updateVehicle(opt.key);
+                      setShowVehicleModal(false);
+                    }}
+                  >
+                    <MaterialCommunityIcons
+                      name={opt.icon}
+                      size={22}
+                      color={selected ? C.primary : C.textMuted}
+                    />
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 15, fontWeight: selected ? '700' : '600', color: C.textPrimary }}>
+                        {opt.label}
+                      </Text>
+                      <Text style={{ fontSize: 11, color: C.textDim, marginTop: 2 }}>{opt.sub}</Text>
+                    </View>
+                    {selected ? (
+                      <Ionicons name="checkmark-circle" size={20} color={C.primary} />
+                    ) : null}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <TouchableOpacity
+              style={[s.modalBtn, { backgroundColor: '#282a30', marginTop: 14 }]}
+              onPress={() => setShowVehicleModal(false)}
+            >
+              <Text style={{ color: C.textMuted, fontWeight: '600' }}>Close</Text>
+            </TouchableOpacity>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Ride Platforms Picker Modal */}
+      <Modal visible={showPlatformsModal} transparent animationType="fade" onRequestClose={() => setShowPlatformsModal(false)}>
+        <Pressable style={s.modalOverlay} onPress={() => setShowPlatformsModal(false)}>
+          <Pressable style={s.modalCard} onPress={e => e.stopPropagation()}>
+            <Text style={s.modalTitle}>Ride Platforms</Text>
+            <Text style={s.modalSub}>Choose the platforms you drive for</Text>
+
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+              {['InDriver', 'Yango', 'Uber', 'Other'].map((plat) => {
+                const selected = tempPlatforms.includes(plat);
+                return (
+                  <TouchableOpacity
+                    key={plat}
+                    style={{
+                      paddingVertical: 10,
+                      paddingHorizontal: 14,
+                      borderRadius: 12,
+                      backgroundColor: selected ? C.primary : C.bg,
+                      borderWidth: 1,
+                      borderColor: selected ? C.primary : C.surfaceHigh,
+                    }}
+                    activeOpacity={0.8}
+                    onPress={() => toggleTempPlatform(plat)}
+                  >
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: selected ? '#0d0096' : C.textMuted }}>
+                      {plat}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            {tempPlatforms.includes('Other') ? (
+              <TextInput
+                style={s.modalInput}
+                value={tempCustomPlatform}
+                onChangeText={setTempCustomPlatform}
+                placeholder="Enter custom platform name"
+                placeholderTextColor={C.textDim}
+                maxLength={25}
+              />
+            ) : null}
+
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
+              <TouchableOpacity
+                style={[s.modalBtn, { backgroundColor: '#282a30', flex: 1 }]}
+                onPress={() => setShowPlatformsModal(false)}
+              >
+                <Text style={{ color: C.textMuted, fontWeight: '600' }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[s.modalBtn, { backgroundColor: C.primary, flex: 1 }]}
+                onPress={handleSavePlatforms}
+              >
+                <Text style={{ color: '#0d0096', fontWeight: '700' }}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* Name Edit Modal */}
       <Modal visible={showNameModal} transparent animationType="fade">

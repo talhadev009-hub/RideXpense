@@ -1,9 +1,10 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Image, Animated } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Animated } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { useNavigation, useFocusEffect } from '@react-navigation/native';
+import { useNavigation } from '@react-navigation/native';
 import { useProfile } from '../context/ProfileContext';
 import { useNotifications } from '../context/NotificationContext';
+import ProfileAvatar from './Avatar';
 
 const C = {
   bg:          '#111319',
@@ -33,8 +34,6 @@ export default function ProfileHeader() {
     }
   }, [unreadCount, badgeAnim]);
 
-  const initials = profile?.name ? profile.name.charAt(0).toUpperCase() : 'D';
-
   return (
     <View style={s.header}>
       <TouchableOpacity hitSlop={10} onPress={() => navigation.navigate('AppHub')} style={s.menuBtn}>
@@ -53,14 +52,7 @@ export default function ProfileHeader() {
         onPress={() => navigation.navigate('Profile')}
         activeOpacity={0.85}
       >
-        {profileImage ? (
-          <Image
-            source={{ uri: profileImage }}
-            style={{ width: 36, height: 36, borderRadius: 18 }}
-          />
-        ) : (
-          <Text style={s.avatarText}>{initials}</Text>
-        )}
+        <ProfileAvatar source={profileImage} name={profile?.name} size={36} />
       </TouchableOpacity>
     </View>
   );

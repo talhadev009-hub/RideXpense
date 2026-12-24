@@ -142,6 +142,13 @@ export default function HistoryScreen({ navigation }) {
   }, [load]);
 
   useEffect(() => {
+    if (route.params?.toast) {
+      showToast(route.params.toast);
+      navigation.setParams({ toast: undefined });
+    }
+  }, [route.params?.toast, showToast, navigation]);
+
+  useEffect(() => {
     if (
       route.params?.fromReports &&
       typeof route.params.selectedMonth === 'number' &&
@@ -299,7 +306,11 @@ export default function HistoryScreen({ navigation }) {
         renderItem={({ item: e }) => {
           const isInc = e.type==='income';
           return (
-            <View style={s.entryCard}>
+            <TouchableOpacity
+              style={s.entryCard}
+              activeOpacity={0.82}
+              onPress={() => navigation.navigate('Add', { editEntry: e })}
+            >
               <View style={[s.iconWrap, { backgroundColor: isInc ? `${C.tertiary}25` : `${C.error}25` }]}>
                 <MaterialCommunityIcons
                   name={CAT_ICONS[e.category] || 'dots-horizontal'}
@@ -315,11 +326,16 @@ export default function HistoryScreen({ navigation }) {
                 <Text style={[s.entryAmt, { color: isInc ? C.tertiary : C.error }]}>
                   {isInc ? '' : '-'}Rs {Math.round(e.amount).toLocaleString('en')}
                 </Text>
-                <TouchableOpacity onPress={() => del(e.id)} hitSlop={8}>
-                  <Ionicons name="close" size={16} color={C.textDim} />
-                </TouchableOpacity>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                  <TouchableOpacity onPress={() => navigation.navigate('Add', { editEntry: e })} hitSlop={8}>
+                    <Ionicons name="create-outline" size={16} color={C.primary} />
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => del(e.id)} hitSlop={8}>
+                    <Ionicons name="close" size={16} color={C.textDim} />
+                  </TouchableOpacity>
+                </View>
               </View>
-            </View>
+            </TouchableOpacity>
           );
         }}
       />

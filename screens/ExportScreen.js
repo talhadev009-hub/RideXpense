@@ -24,6 +24,7 @@ import { captureRef } from 'react-native-view-shot';
 import { Feather } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { trackEvent } from '../services/analytics';
+import ProfileAvatar, { isPresetAvatar } from '../components/Avatar';
 import Svg, {
   Circle,
   Defs,
@@ -842,7 +843,7 @@ function ProfileSummary({ profile, profileImage, reportPreferences }) {
   return (
     <View style={s.profileStrip}>
       {showPhoto && profileImage ? (
-        <Image source={{ uri: profileImage }} style={s.profilePhoto} />
+        <ProfileAvatar source={profileImage} name={name} size={44} />
       ) : (
         <View style={s.profileInitials}>
           <Text style={s.profileInitialsText}>{getInitials(name)}</Text>
@@ -1357,7 +1358,7 @@ export default function ExportScreen({ navigation, route }) {
     name: profile?.name || 'Driver',
     vehicle: profile?.vehicle || 'car',
     platform: getPlatform(profile),
-    profileImage: profileImage || '',
+    profileImage: profileImage && !isPresetAvatar(profileImage) ? profileImage : '',
     reportPreferences,
   }), [
     month,

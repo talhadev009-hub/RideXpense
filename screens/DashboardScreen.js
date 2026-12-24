@@ -19,6 +19,7 @@ import { useProfile } from '../context/ProfileContext';
 import { useNotifications } from '../context/NotificationContext';
 import ProfileHeader from '../components/ProfileHeader';
 import MonthYearPickerModal from '../components/MonthYearPickerModal';
+import AppTutorialModal from '../components/AppTutorialModal';
 
 const W = Dimensions.get('window').width;
 
@@ -156,6 +157,8 @@ export default function DashboardScreen({ navigation }) {
   const { osPermission, requestOSPermission } = useNotifications();
   const [entries, setEntries] = useState([]);
   const [showMonthModal, setShowMonthModal] = useState(false);
+  const [showTutorial, setShowTutorial] = useState(false);
+  const [tutorialChecked, setTutorialChecked] = useState(false);
   const [chartType, setChartType] = useState('expense');
   const typeRef = useRef('expense');
   const scrollY = useRef(new Animated.Value(0)).current;
@@ -404,16 +407,50 @@ export default function DashboardScreen({ navigation }) {
     subtitle = "Stay safe on the road.";
   }
 
-  // Automatic Notification Request
+  // First-time user walkthrough tutorial (shown once, replayable from Settings)
+  React.useEffect(() => {
+    let timer;
+    let mounted = true;
+    AsyncStorage.getItem('rt_tutorial_completed')
+      .then((done) => {
+        if (!mounted) return;
+        setTutorialChecked(true);
+        if (done !== 'true') {
+          timer = setTimeout(() => {
+            if (mounted) setShowTutorial(true);
+          }, 500);
+        }
+      })
+      .catch(() => {
+        if (mounted) setTutorialChecked(true);
+      });
+
+    const replaySub = DeviceEventEmitter.addListener('OPEN_APP_TUTORIAL', () => {
+      setShowTutorial(true);
+    });
+
+    return () => {
+      mounted = false;
+      clearTimeout(timer);
+      replaySub.remove();
+    };
+  }, []);
+
+  const handleCompleteTutorial = useCallback(() => {
+    setShowTutorial(false);
+    AsyncStorage.setItem('rt_tutorial_completed', 'true').catch(() => {});
+  }, []);
+
+  // Automatic Notification Request (waits until first-time tutorial finishes)
   React.useEffect(() => {
     let timeout;
-    if (osPermission === 'undetermined') {
+    if (tutorialChecked && !showTutorial && osPermission === 'undetermined') {
       timeout = setTimeout(() => {
         requestOSPermission().catch(() => {});
       }, 900);
     }
     return () => clearTimeout(timeout);
-  }, [osPermission, requestOSPermission]);
+  }, [tutorialChecked, showTutorial, osPermission, requestOSPermission]);
 
   const DiffBadge = ({ d, positiveIsGood = true }) => {
     if (!d) return null;
@@ -646,6 +683,12 @@ export default function DashboardScreen({ navigation }) {
           setMonth(m);
           setYear(y);
         }}
+      />
+
+      {/* First-time App Walkthrough Tutorial */}
+      <AppTutorialModal
+        visible={showTutorial}
+        onComplete={handleCompleteTutorial}
       />
 
     </View>

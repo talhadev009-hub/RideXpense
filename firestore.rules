@@ -11,6 +11,7 @@ rules_version = '2';
 //    Allowed Fields:
 //      - name: string (required, 1..25 chars) - driver display name
 //      - vehicle: string (required, 'car' | 'bike') - driver vehicle type
+//      - gender: string (optional, 'male' | 'female' | 'prefer_not_to_say') - driver gender
 //      - platforms: list (optional, size <= 10) - ride-hailing platforms
 //      - updatedAt: string (1..64 chars) | timestamp (optional) - last update time
 //      - expireAt: timestamp | null (optional) - Firestore TTL timestamp for deferred deletion
@@ -136,11 +137,12 @@ service cloud.firestore {
     // ===============================================================
 
     function isValidProfile(data) {
-      return hasOnlyAllowedFields(['name', 'vehicle', 'platforms', 'updatedAt', 'expireAt']) &&
+      return hasOnlyAllowedFields(['name', 'vehicle', 'gender', 'platforms', 'updatedAt', 'expireAt']) &&
         hasRequiredFields(['name', 'vehicle']) &&
         validStringLength(data.name, 1, 25) &&
         data.vehicle is string &&
         data.vehicle in ['car', 'bike'] &&
+        (!('gender' in data) || data.gender in ['male', 'female', 'prefer_not_to_say']) &&
         (!('platforms' in data) || isValidList(data.platforms, 10)) &&
         isValidOptionalUpdatedAt(data) &&
         isValidOptionalExpireAt(data);

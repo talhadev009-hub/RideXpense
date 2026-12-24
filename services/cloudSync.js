@@ -1,12 +1,15 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DeviceEventEmitter } from 'react-native';
+import Constants from 'expo-constants';
 
+const IS_EXPO_GO = Constants.appOwnership === 'expo' || Constants.executionEnvironment === 'storeClient';
 const LAST_SYNC_KEY = 'rt_cloud_last_sync';
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
 let firestoreModule = null;
 
 function getDb() {
+  if (IS_EXPO_GO) return null;
   try {
     if (!firestoreModule) {
       firestoreModule = require('@react-native-firebase/firestore');
@@ -78,13 +81,17 @@ function sanitizeProfileForCloud(profile) {
   const platforms = Array.isArray(profile.platforms)
     ? profile.platforms.filter(p => typeof p === 'string').slice(0, 10)
     : [];
-  return {
+  const payload = {
     name,
     vehicle,
     platforms,
     updatedAt: new Date().toISOString(),
     expireAt: null,
   };
+  if (['male', 'female', 'prefer_not_to_say'].includes(profile.gender)) {
+    payload.gender = profile.gender;
+  }
+  return payload;
 }
 
 export async function syncEntryUpsert(uid, entry) {
@@ -404,6 +411,7 @@ export async function syncAllWithCloud(uid, { isRestore = false } = {}) {
       name: remoteProfile.name || 'Driver',
       vehicle: remoteProfile.vehicle || 'car',
       platforms: Array.isArray(remoteProfile.platforms) ? remoteProfile.platforms : [],
+      ...(remoteProfile.gender ? { gender: remoteProfile.gender } : {}),
     };
     await AsyncStorage.setItem('rt_profile', JSON.stringify(mergedProfile));
     if (remoteProfile.expireAt) {

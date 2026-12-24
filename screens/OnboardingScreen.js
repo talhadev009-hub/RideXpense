@@ -10,6 +10,8 @@ import { trackEvent } from '../services/analytics';
 import { Feather, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useProfile } from '../context/ProfileContext';
 import { useAuth } from '../context/AuthContext';
+import ProfileAvatar, { GENDER_OPTIONS } from '../components/Avatar';
+import AvatarPickerModal from '../components/AvatarPickerModal';
 const W = Dimensions.get('window').width;
 const H = Dimensions.get('window').height;
 
@@ -57,10 +59,12 @@ function ProgressDots({ total, current }) {
 }
 
 export default function OnboardingScreen({ onDone }) {
-  const { setProfile, pickImage, profileImage } = useProfile();
+  const { setProfile, pickImage, selectAvatar, clearProfileImage, profileImage } = useProfile();
   const { signInWithGoogle, signInWithEmail } = useAuth();
   const [step, setStep]       = useState(0);
   const [name, setName]       = useState('');
+  const [gender, setGender]   = useState('prefer_not_to_say');
+  const [showAvatarModal, setShowAvatarModal] = useState(false);
   const [showRestoreAuth, setShowRestoreAuth] = useState(false);
   const [restoreEmail, setRestoreEmail] = useState('');
   const [restorePassword, setRestorePassword] = useState('');
@@ -116,8 +120,9 @@ export default function OnboardingScreen({ onDone }) {
       name,
       vehicle,
       platforms: finalPlatforms,
+      gender,
     }));
-    setProfile({ name, vehicle, platforms: finalPlatforms });
+    setProfile({ name, vehicle, platforms: finalPlatforms, gender });
     trackEvent('onboarding_completed', {
       vehicle,
       platforms_count: finalPlatforms.length,
@@ -245,17 +250,22 @@ export default function OnboardingScreen({ onDone }) {
               <ProgressDots total={4} current={1} />
             </View>
 
-            <View style={s.stepContent}>
+            <ScrollView
+              style={s.stepContent}
+              contentContainerStyle={{ paddingBottom: 16 }}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
               <Text style={s.stepTitle}>What's your name?</Text>
 
-              <View style={{ alignItems: 'center', marginBottom: 32 }}>
+              <View style={{ alignItems: 'center', marginBottom: 20 }}>
                 <TouchableOpacity
                   style={s.avatarPickBtn}
-                  onPress={async () => await pickImage()}
+                  onPress={() => setShowAvatarModal(true)}
                   activeOpacity={0.8}
                 >
                   {profileImage ? (
-                    <Image source={{ uri: profileImage }} style={s.avatarImg} />
+                    <ProfileAvatar source={profileImage} name={name || 'Driver'} size={92} />
                   ) : (
                     <View style={s.avatarPlaceholder}>
                       <Feather name="camera" size={32} color={C.textMuted} />
@@ -297,7 +307,31 @@ export default function OnboardingScreen({ onDone }) {
                 )}
                 <View style={s.inputUnderline} />
               </View>
-            </View>
+
+              <Text style={[s.fieldLabel, { marginTop: 22, marginBottom: 10 }]}>GENDER (OPTIONAL)</Text>
+              <View style={s.genderRow}>
+                {GENDER_OPTIONS.map((opt) => {
+                  const selected = gender === opt.key;
+                  return (
+                    <TouchableOpacity
+                      key={opt.key}
+                      style={[s.genderChip, selected && s.genderChipActive]}
+                      activeOpacity={0.82}
+                      onPress={() => setGender(opt.key)}
+                    >
+                      <MaterialCommunityIcons
+                        name={opt.icon}
+                        size={16}
+                        color={selected ? '#0d0096' : C.textMuted}
+                      />
+                      <Text style={[s.genderChipTxt, selected && s.genderChipTxtActive]} numberOfLines={1}>
+                        {opt.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </ScrollView>
 
             <View style={s.bottomArea}>
               <TouchableOpacity
@@ -523,6 +557,17 @@ export default function OnboardingScreen({ onDone }) {
         </Animated.View>
       </TouchableWithoutFeedback>
 
+      {/* Avatar Picker Modal */}
+      <AvatarPickerModal
+        visible={showAvatarModal}
+        currentSource={profileImage}
+        defaultCategory={gender}
+        onClose={() => setShowAvatarModal(false)}
+        onSelectAvatar={(id) => selectAvatar(id)}
+        onPickGallery={async () => await pickImage()}
+        onClear={() => clearProfileImage()}
+      />
+
       {/* Sign In to Restore Cloud Backup Modal */}
       <Modal visible={showRestoreAuth} transparent animationType="fade">
         <Pressable style={s.restoreModalOverlay} onPress={() => !restoreLoading && setShowRestoreAuth(false)}>
@@ -656,6 +701,35 @@ const s = StyleSheet.create({
     borderRadius: 12,
     paddingVertical: 13,
     alignItems: 'center',
+  },
+  genderRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  genderChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: C.surfaceHigh,
+    borderWidth: 1,
+    borderColor: C.border,
+  },
+  genderChipActive: {
+    backgroundColor: C.primary,
+    borderColor: C.primary,
+  },
+  genderChipTxt: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: C.textMuted,
+  },
+  genderChipTxtActive: {
+    color: '#0d0096',
+    fontWeight: '700',
   },
 
   backBtn: {

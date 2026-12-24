@@ -1,9 +1,12 @@
 // Safe GA4 (Firebase Analytics) wrapper.
 // Never throws if native module is unavailable (e.g. Expo Go).
+import Constants from 'expo-constants';
 
+const IS_EXPO_GO = Constants.appOwnership === 'expo' || Constants.executionEnvironment === 'storeClient';
 let analyticsModule = null;
 
 function getAnalyticsInstance() {
+  if (IS_EXPO_GO) return null;
   try {
     if (!analyticsModule) {
       analyticsModule = require('@react-native-firebase/analytics');

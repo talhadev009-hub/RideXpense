@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useRef } from 'r
 import { DeviceEventEmitter } from 'react-native';
 import { useAuth } from './AuthContext';
 import { syncProfileUpsert, syncSettingsUpsert } from '../services/cloudSync';
+import { makeAvatarUri } from '../components/Avatar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 
@@ -91,6 +92,40 @@ export function ProfileProvider({ children }) {
     }
   };
 
+  const updateGender = async (gender) => {
+    const updated = { ...profileRef.current, gender };
+    profileRef.current = updated;
+    setProfile(updated);
+    await AsyncStorage.setItem('rt_profile', JSON.stringify(updated));
+    if (uid) {
+      syncProfileUpsert(uid, updated).catch(() => {});
+    }
+  };
+
+  const updateVehicle = async (vehicle) => {
+    const nextVehicle = vehicle === 'bike' ? 'bike' : 'car';
+    const updated = { ...profileRef.current, vehicle: nextVehicle };
+    profileRef.current = updated;
+    setProfile(updated);
+    await AsyncStorage.setItem('rt_profile', JSON.stringify(updated));
+    if (uid) {
+      syncProfileUpsert(uid, updated).catch(() => {});
+    }
+  };
+
+  const updatePlatforms = async (platforms) => {
+    const cleanPlatforms = Array.isArray(platforms)
+      ? platforms.map(p => String(p).trim()).filter(Boolean).slice(0, 10)
+      : [];
+    const updated = { ...profileRef.current, platforms: cleanPlatforms };
+    profileRef.current = updated;
+    setProfile(updated);
+    await AsyncStorage.setItem('rt_profile', JSON.stringify(updated));
+    if (uid) {
+      syncProfileUpsert(uid, updated).catch(() => {});
+    }
+  };
+
   const pickImage = async () => {
     const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (status !== 'granted') { alert('Permission needed to pick image'); return false; }
@@ -107,6 +142,19 @@ export function ProfileProvider({ children }) {
       return true;
     }
     return false;
+  };
+
+  const selectAvatar = async (avatarId) => {
+    const uri = makeAvatarUri(avatarId);
+    await AsyncStorage.setItem('rt_profile_image', uri);
+    setProfileImage(uri);
+    return true;
+  };
+
+  const clearProfileImage = async () => {
+    await AsyncStorage.removeItem('rt_profile_image');
+    setProfileImage(null);
+    return true;
   };
 
   const updateReportPreferences = async (updates) => {
@@ -131,7 +179,12 @@ export function ProfileProvider({ children }) {
       setProfileImage,
       reportPreferences,
       updateName,
+      updateGender,
+      updateVehicle,
+      updatePlatforms,
       pickImage,
+      selectAvatar,
+      clearProfileImage,
       updateReportPreferences,
     }}>
       {children}

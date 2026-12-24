@@ -73,6 +73,7 @@ function formatDateDisplay(d) {
 export default function AddEntryScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
   const [type, setType]             = useState('expense');
+  const [editingId, setEditingId]   = useState(null);
   const [amount, setAmount]         = useState('');
   const [amountError, setAmountError] = useState(false);
   const [cat, setCat]               = useState('Fuel');
@@ -126,6 +127,29 @@ export default function AddEntryScreen({ navigation, route }) {
 
   const vehicle = profile?.vehicle || 'car';
 
+  // Sync expense category automatically when user switches vehicle (Car <-> Bike)
+  useEffect(() => {
+    if (editingId || type !== 'expense') return;
+    const activeExpCats = vehicle === 'bike' ? CATS_BIKE : CATS_CAR;
+    if (!activeExpCats.some((c) => c.label === cat)) {
+      setCat(activeExpCats[0].label);
+    }
+  }, [vehicle, type, cat, editingId]);
+
+  useEffect(() => {
+    const editEntry = route.params?.editEntry;
+    if (!editEntry || !editEntry.id) return;
+    setEditingId(String(editEntry.id));
+    setType(editEntry.type === 'income' ? 'income' : 'expense');
+    setAmount(String(editEntry.amount ?? ''));
+    setAmountError(false);
+    setCat(editEntry.category || (editEntry.type === 'income' ? CATS_INC[0].label : 'Fuel'));
+    setDate(editEntry.date || nowStr);
+    setNote(editEntry.note || '');
+    setShowSuccess(false);
+    navigation.setParams({ editEntry: undefined });
+  }, [navigation, route.params?.editEntry, nowStr]);
+
   useEffect(() => {
     return () => { if (navTimeout.current) clearTimeout(navTimeout.current); };
   }, []);
@@ -133,6 +157,12 @@ export default function AddEntryScreen({ navigation, route }) {
   useEffect(() => {
     const unsubscribe = navigation.addListener('blur', () => {
       if (navTimeout.current) clearTimeout(navTimeout.current);
+      if (editingId) {
+        setEditingId(null);
+        setAmount('');
+        setNote('');
+        setDate(nowStr);
+      }
       if (temporaryDateRef.current) {
         temporaryDateRef.current = false;
         appliedExportMonthTokenRef.current = null;
@@ -147,7 +177,7 @@ export default function AddEntryScreen({ navigation, route }) {
       }
     });
     return unsubscribe;
-  }, [navigation, nowStr]);
+  }, [navigation, nowStr, editingId]);
 
   const switchType = (t) => {
     setType(t);
@@ -197,6 +227,34 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
     try {
       const existing = await AsyncStorage.getItem('rt_entries');
       const entries  = existing ? JSON.parse(existing) : [];
+
+      if (editingId) {
+        // Preserve the permanent unique ID during edits
+        const updatedEntry = {
+          id:       editingId,
+          type,
+          amount:   amt,
+          category: cat,
+          date:     date,
+          note,
+        };
+        const nextEntries = entries.map((item) =>
+          String(item.id) === String(editingId) ? updatedEntry : item
+        );
+        await AsyncStorage.setItem('rt_entries', JSON.stringify(nextEntries));
+        if (uid) {
+          syncEntryUpsert(uid, updatedEntry).catch(() => {});
+        }
+        trackEvent('entry_edited', { entry_type: type, category: cat });
+        await refreshNotifications(nextEntries, { reason: 'data-change' });
+        setEditingId(null);
+        setAmount('');
+        setNote('');
+        setDate(nowStr);
+        navigation.navigate('History', { toast: 'Entry updated successfully!' });
+        return;
+      }
+
       const newEntry = {
         id:       `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
         type,
@@ -220,7 +278,13 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
     }
   };
 
-  const cats     = type === 'income' ? CATS_INC : (vehicle === 'bike' ? CATS_BIKE : CATS_CAR);
+  const baseCats = type === 'income'
+    ? CATS_INC.map((c) => (c.label === 'Earnings' ? { ...c, icon: vehicle === 'bike' ? 'motorbike' : 'car' } : c))
+    : (vehicle === 'bike' ? CATS_BIKE : CATS_CAR);
+
+  const cats = (editingId && cat && !baseCats.some((c) => c.label === cat))
+    ? [...baseCats, { label: cat, icon: cat === 'Car Wash' ? 'car-wash' : (cat === 'Puncture' ? 'tire' : 'dots-horizontal') }]
+    : baseCats;
 
   return (
     <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
@@ -237,7 +301,7 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
         <TouchableOpacity onPress={() => navigation.goBack()} style={{ padding: 4 }}>
           <Ionicons name="close" size={28} color={C.textPrimary} />
         </TouchableOpacity>
-        <Text style={s.cleanHeaderTitle}>Add Entry</Text>
+        <Text style={s.cleanHeaderTitle}>{editingId ? 'Edit Entry' : 'Add Entry'}</Text>
       </View>
 
       <KeyboardAvoidingView
@@ -389,7 +453,7 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
               onPress={() => { Keyboard.dismiss(); save(); }}
             >
               <Feather name="check" size={20} color="#0d0096" />
-              <Text style={s.saveTxt}>Save Entry</Text>
+              <Text style={s.saveTxt}>{editingId ? 'Update Entry' : 'Save Entry'}</Text>
             </TouchableOpacity>
           </View>
         )}

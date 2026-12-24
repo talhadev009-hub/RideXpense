@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert } from 'react-native';
+import Constants from 'expo-constants';
 import {
   getLastSyncTime,
   inspectCloudBackup,
@@ -8,6 +9,8 @@ import {
 } from '../services/cloudSync';
 import { setAnalyticsUser, trackEvent } from '../services/analytics';
 
+const IS_EXPO_GO = Constants.appOwnership === 'expo' || Constants.executionEnvironment === 'storeClient';
+
 const GOOGLE_WEB_CLIENT_ID = '717755980782-pu7s978n2lbdsjol429h1nqtlntvom52.apps.googleusercontent.com';
 
 let authModule = null;
@@ -15,6 +18,7 @@ let googleSigninModule = null;
 let googleConfigured = false;
 
 function getAuthInstance() {
+  if (IS_EXPO_GO) return null;
   try {
     if (!authModule) {
       authModule = require('@react-native-firebase/auth');
@@ -32,6 +36,7 @@ function getAuthInstance() {
 }
 
 function getGoogleSignin() {
+  if (IS_EXPO_GO) return null;
   try {
     if (!googleSigninModule) {
       googleSigninModule = require('@react-native-google-signin/google-signin');
