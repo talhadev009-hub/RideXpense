@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { Modal, Pressable, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { AVATAR_PRESETS, getPresetAvatar } from './Avatar';
@@ -14,12 +14,6 @@ const C = {
   textDim: '#908fa0',
 };
 
-const TABS = [
-  { key: 'male', label: 'Male' },
-  { key: 'female', label: 'Female' },
-  { key: 'driver', label: 'Driver' },
-];
-
 export default function AvatarPickerModal({
   visible,
   currentSource,
@@ -30,58 +24,39 @@ export default function AvatarPickerModal({
   onClear,
 }) {
   const activePreset = getPresetAvatar(currentSource);
-  const initialTab =
-    defaultCategory === 'female' || defaultCategory === 'male'
-      ? defaultCategory
-      : activePreset?.category || 'male';
+  // Strictly show avatars matching the selected gender (Female -> female only, Male -> male only, otherwise Driver neutral)
+  const category =
+    defaultCategory === 'female'
+      ? 'female'
+      : defaultCategory === 'male'
+        ? 'male'
+        : 'driver';
 
-  const [tab, setTab] = useState(initialTab);
-
-  useEffect(() => {
-    if (visible) {
-      setTab(
-        defaultCategory === 'female' || defaultCategory === 'male'
-          ? defaultCategory
-          : activePreset?.category || 'male'
-      );
-    }
-  }, [visible, defaultCategory, activePreset?.category]);
-
-  const filtered = AVATAR_PRESETS.filter((p) => p.category === tab);
+  const filtered = AVATAR_PRESETS.filter((p) => p.category === category);
+  const subtitleText =
+    category === 'female'
+      ? 'Female avatars — or upload your photo'
+      : category === 'male'
+        ? 'Male avatars — or upload your photo'
+        : 'Driver avatars — select gender for Male or Female avatars';
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <Pressable style={s.overlay} onPress={onClose}>
         <Pressable style={s.card} onPress={(e) => e.stopPropagation()}>
           <View style={s.headerRow}>
-            <View>
+            <View style={{ flex: 1, paddingRight: 10 }}>
               <Text style={s.title}>Choose Profile Avatar</Text>
-              <Text style={s.sub}>Select an avatar or upload your photo</Text>
+              <Text style={s.sub}>{subtitleText}</Text>
             </View>
             <TouchableOpacity onPress={onClose} hitSlop={10} style={s.closeBtn}>
               <Feather name="x" size={18} color={C.textMuted} />
             </TouchableOpacity>
           </View>
 
-          <View style={s.tabRow}>
-            {TABS.map((item) => {
-              const active = tab === item.key;
-              return (
-                <TouchableOpacity
-                  key={item.key}
-                  style={[s.tabBtn, active && s.tabBtnActive]}
-                  activeOpacity={0.85}
-                  onPress={() => setTab(item.key)}
-                >
-                  <Text style={[s.tabTxt, active && s.tabTxtActive]}>{item.label}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
           <View style={s.grid}>
             {filtered.map((preset) => {
-              const selected = activePreset?.id === preset.id;
+              const selected = Boolean(activePreset && activePreset.id === preset.id);
               return (
                 <TouchableOpacity
                   key={preset.id}

@@ -6,25 +6,44 @@ rules_version = '2';
 //
 // Strictly user-owned, per-user isolated data model under /users/{userId}:
 //
-// 1. Document: users/{userId}/meta/profile
+// 1. Document: users/{userId}
+//    Document ID: {userId} (Firebase Auth UID)
+//    Allowed Fields:
+//      - uid: string (required, immutable, must equal userId, 1..128 chars) - owner Firebase Auth UID
+//      - email: string (0..120 chars) | null (optional) - owner email summary for Console visibility
+//      - name: string (1..25 chars) | null (optional) - driver display name summary
+//      - phone: string (0..20 chars) | null (optional) - driver phone number summary
+//      - city: string (0..40 chars) | null (optional) - driver city summary
+//      - vehicle: string ('car' | 'bike') | null (optional) - active driver vehicle summary
+//      - entryCount: number (optional, >= 0 and <= 1000000) - synced non-dev entry count summary
+//      - createdAt: string (1..64 chars) | timestamp (optional) - account creation time
+//      - updatedAt: string (1..64 chars) | timestamp (optional) - last sync/update time
+//      - expireAt: timestamp | null (optional) - Firestore TTL timestamp for deferred deletion
+//
+// 2. Document: users/{userId}/meta/profile
 //    Document ID: profile (singleton per user)
 //    Allowed Fields:
 //      - name: string (required, 1..25 chars) - driver display name
 //      - vehicle: string (required, 'car' | 'bike') - driver vehicle type
-//      - gender: string (optional, 'male' | 'female' | 'prefer_not_to_say') - driver gender
+//      - gender: string ('male' | 'female' | 'prefer_not_to_say') | null (optional) - driver gender
 //      - platforms: list (optional, size <= 10) - ride-hailing platforms
+//      - phone: string (0..20 chars) | null (optional) - driver phone number
+//      - city: string (0..40 chars) | null (optional) - driver city
+//      - avatarId: string (1..40 chars) | null (optional) - compact preset avatar ID (e.g. "avatar:m1")
+//      - photoData: string (1..200000 chars, starts with "data:image/") | null (optional) - compressed custom profile picture data URI
 //      - updatedAt: string (1..64 chars) | timestamp (optional) - last update time
 //      - expireAt: timestamp | null (optional) - Firestore TTL timestamp for deferred deletion
 //
-// 2. Document: users/{userId}/meta/settings
+// 3. Document: users/{userId}/meta/settings
 //    Document ID: settings (singleton per user)
 //    Allowed Fields:
-//      - reportPreferences: map (optional, <= 20 keys) - report export toggles
-//      - notificationSettings: map (optional, <= 20 keys) - notification preferences
+//      - reportPreferences: map (optional, strict keys: 'showProfilePhoto', 'showDriverType', 'showPlatform'; all bool) - report export toggles
+//      - notificationSettings: map (optional, strict keys: 'pushNotificationsEnabled', 'inAppNotificationsEnabled', 'incomeReminders', 'expenseReminders', 'monthlyInsights', 'exportConfirmations'; all bool) - notification preferences
+//      - hasRatedApp: bool (optional) - whether the user has rated RideXpense
 //      - updatedAt: string (1..64 chars) | timestamp (optional) - last update time
 //      - expireAt: timestamp | null (optional) - Firestore TTL timestamp for deferred deletion
 //
-// 3. Document: users/{userId}/meta/backupState
+// 4. Document: users/{userId}/meta/backupState
 //    Document ID: backupState (singleton per user)
 //    Allowed Fields:
 //      - status: string (required, 'active' | 'pending_deletion') - cloud backup lifecycle state
@@ -33,7 +52,16 @@ rules_version = '2';
 //      - expireAt: timestamp | null (optional) - Firestore TTL timestamp for deferred deletion
 //      - updatedAt: string (1..64 chars) | timestamp (optional) - last update time
 //
-// 4. Collection: users/{userId}/entries/{entryId}
+// 5. Document: users/{userId}/meta/exportQuota
+//    Document ID: exportQuota (singleton per user; delete denied; server request.time enforced)
+//    Allowed Fields:
+//      - signupAt: timestamp (required, immutable, must equal request.time on create) - initial quota enrollment time (first 30d allows 10 exports, thereafter 3 per 30d)
+//      - periodStart: timestamp (required, must equal request.time on create or 30d rollover, immutable within active 30d period) - start of current 30d quota window
+//      - usedCount: int (required, 0 or 1 on create; +1 up to 10/3 within period, or 1 on 30d rollover) - exports consumed in current 30d window
+//      - lastExportAt: timestamp | null (optional on create if null or request.time when usedCount == 1; required == request.time on update) - timestamp of most recent export
+//      - updatedAt: timestamp (required, must equal request.time on create and update) - last update time
+//
+// 6. Collection: users/{userId}/entries/{entryId}
 //    Document ID: {entryId} (client-generated entry ID, 1..64 chars)
 //    Allowed Fields:
 //      - id: string (required, immutable, must equal entryId, 1..64 chars)
@@ -42,8 +70,25 @@ rules_version = '2';
 //      - category: string (required, 1..40 chars)
 //      - date: string (required, YYYY-MM-DD, matches ^[0-9]{4}-[0-9]{2}-[0-9]{2}$)
 //      - note: string (optional, 0..200 chars)
+//      - vehicle: string ('car' | 'bike') | null (optional)
 //      - updatedAt: string (1..64 chars) | timestamp (optional) - last update time
 //      - expireAt: timestamp | null (optional) - Firestore TTL timestamp for deferred deletion
+//
+// Write-only top-level dropbox collection:
+//
+// 7. Collection: feedback/{feedbackId}
+//    Document ID: {feedbackId} (auto-generated)
+//    Access: Write-only create (guests and signed-in users); read, update, delete denied for all clients
+//    Allowed Fields:
+//      - category: string (required, 'feature' | 'bug' | 'ui' | 'cloud' | 'general')
+//      - message: string (required, 5..1000 chars)
+//      - contactEmail: string (0..120 chars) | null (optional)
+//      - appVersion: string (1..32 chars) | null (optional)
+//      - appBuild: string (1..32 chars) | null (optional)
+//      - vehicle: string ('car' | 'bike') | null (optional)
+//      - platform: string ('android' | 'ios' | 'web') | null (optional)
+//      - uid: string (must equal request.auth.uid when authenticated) | null (optional)
+//      - createdAt: timestamp | string (1..64 chars) (required)
 //
 // ===============================================================
 
@@ -136,21 +181,41 @@ service cloud.firestore {
     // Domain Validators (Called on BOTH create and update)
     // ===============================================================
 
+    function isValidUserSummary(data, userId) {
+      return hasOnlyAllowedFields(['uid', 'email', 'name', 'phone', 'city', 'vehicle', 'entryCount', 'createdAt', 'updatedAt', 'expireAt']) &&
+        hasRequiredFields(['uid']) &&
+        validStringLength(data.uid, 1, 128) &&
+        data.uid == userId &&
+        (!('email' in data) || data.email == null || validStringLength(data.email, 0, 120)) &&
+        (!('name' in data) || data.name == null || validStringLength(data.name, 1, 25)) &&
+        (!('phone' in data) || data.phone == null || validStringLength(data.phone, 0, 20)) &&
+        (!('city' in data) || data.city == null || validStringLength(data.city, 0, 40)) &&
+        (!('vehicle' in data) || data.vehicle == null || (data.vehicle is string && data.vehicle in ['car', 'bike'])) &&
+        (!('entryCount' in data) || (data.entryCount is number && data.entryCount >= 0 && data.entryCount <= 1000000)) &&
+        isValidOptionalTimestampOrString(data, 'createdAt') &&
+        isValidOptionalUpdatedAt(data) &&
+        isValidOptionalExpireAt(data);
+    }
+
     function isValidProfile(data) {
-      return hasOnlyAllowedFields(['name', 'vehicle', 'gender', 'platforms', 'updatedAt', 'expireAt']) &&
+      return hasOnlyAllowedFields(['name', 'vehicle', 'gender', 'platforms', 'phone', 'city', 'avatarId', 'photoData', 'updatedAt', 'expireAt']) &&
         hasRequiredFields(['name', 'vehicle']) &&
         validStringLength(data.name, 1, 25) &&
         data.vehicle is string &&
         data.vehicle in ['car', 'bike'] &&
-        (!('gender' in data) || data.gender in ['male', 'female', 'prefer_not_to_say']) &&
+        (!('gender' in data) || data.gender == null || data.gender in ['male', 'female', 'prefer_not_to_say']) &&
         (!('platforms' in data) || isValidList(data.platforms, 10)) &&
+        (!('phone' in data) || data.phone == null || validStringLength(data.phone, 0, 20)) &&
+        (!('city' in data) || data.city == null || validStringLength(data.city, 0, 40)) &&
+        (!('avatarId' in data) || data.avatarId == null || validStringLength(data.avatarId, 1, 40)) &&
+        (!('photoData' in data) || data.photoData == null || (validStringLength(data.photoData, 11, 200000) && data.photoData[0:11] == 'data:image/')) &&
         isValidOptionalUpdatedAt(data) &&
         isValidOptionalExpireAt(data);
     }
 
     function isValidReportPreferencesMap(prefs) {
       return prefs is map &&
-        prefs.keys().size() <= 20 &&
+        prefs.keys().hasOnly(['showProfilePhoto', 'showDriverType', 'showPlatform']) &&
         (!('showProfilePhoto' in prefs) || prefs.showProfilePhoto is bool) &&
         (!('showDriverType' in prefs) || prefs.showDriverType is bool) &&
         (!('showPlatform' in prefs) || prefs.showPlatform is bool);
@@ -158,7 +223,7 @@ service cloud.firestore {
 
     function isValidNotificationSettingsMap(notifSettings) {
       return notifSettings is map &&
-        notifSettings.keys().size() <= 20 &&
+        notifSettings.keys().hasOnly(['pushNotificationsEnabled', 'inAppNotificationsEnabled', 'incomeReminders', 'expenseReminders', 'monthlyInsights', 'exportConfirmations']) &&
         (!('pushNotificationsEnabled' in notifSettings) || notifSettings.pushNotificationsEnabled is bool) &&
         (!('inAppNotificationsEnabled' in notifSettings) || notifSettings.inAppNotificationsEnabled is bool) &&
         (!('incomeReminders' in notifSettings) || notifSettings.incomeReminders is bool) &&
@@ -168,9 +233,10 @@ service cloud.firestore {
     }
 
     function isValidSettings(data) {
-      return hasOnlyAllowedFields(['reportPreferences', 'notificationSettings', 'updatedAt', 'expireAt']) &&
+      return hasOnlyAllowedFields(['reportPreferences', 'notificationSettings', 'hasRatedApp', 'updatedAt', 'expireAt']) &&
         (!('reportPreferences' in data) || isValidReportPreferencesMap(data.reportPreferences)) &&
         (!('notificationSettings' in data) || isValidNotificationSettingsMap(data.notificationSettings)) &&
+        (!('hasRatedApp' in data) || data.hasRatedApp is bool) &&
         isValidOptionalUpdatedAt(data) &&
         isValidOptionalExpireAt(data);
     }
@@ -186,8 +252,37 @@ service cloud.firestore {
         isValidOptionalUpdatedAt(data);
     }
 
+    function isValidExportQuotaCreate(data) {
+      return hasOnlyAllowedFields(['signupAt', 'periodStart', 'usedCount', 'lastExportAt', 'updatedAt']) &&
+        hasRequiredFields(['signupAt', 'periodStart', 'usedCount', 'updatedAt']) &&
+        data.signupAt == request.time &&
+        data.periodStart == request.time &&
+        data.updatedAt == request.time &&
+        data.usedCount is int &&
+        (data.usedCount == 0 || data.usedCount == 1) &&
+        (!('lastExportAt' in data) || data.lastExportAt == null || (data.usedCount == 1 && data.lastExportAt == request.time));
+    }
+
+    function isValidExportQuotaUpdate(data, existing) {
+      return hasOnlyAllowedFields(['signupAt', 'periodStart', 'usedCount', 'lastExportAt', 'updatedAt']) &&
+        hasRequiredFields(['signupAt', 'periodStart', 'usedCount', 'updatedAt']) &&
+        data.signupAt == existing.signupAt &&
+        data.updatedAt == request.time &&
+        data.lastExportAt == request.time &&
+        data.usedCount is int &&
+        (
+          (request.time < existing.periodStart + duration.value(30, 'd') &&
+            data.periodStart == existing.periodStart &&
+            data.usedCount == existing.usedCount + 1 &&
+            data.usedCount <= (request.time < existing.signupAt + duration.value(30, 'd') ? 10 : 3)) ||
+          (request.time >= existing.periodStart + duration.value(30, 'd') &&
+            data.periodStart == request.time &&
+            data.usedCount == 1)
+        );
+    }
+
     function isValidEntry(data, entryId) {
-      return hasOnlyAllowedFields(['id', 'type', 'amount', 'category', 'date', 'note', 'updatedAt', 'expireAt']) &&
+      return hasOnlyAllowedFields(['id', 'type', 'amount', 'category', 'date', 'note', 'vehicle', 'updatedAt', 'expireAt']) &&
         hasRequiredFields(['id', 'type', 'amount', 'category', 'date']) &&
         validStringLength(data.id, 1, 64) &&
         data.id == entryId &&
@@ -199,8 +294,24 @@ service cloud.firestore {
         validStringLength(data.category, 1, 40) &&
         isValidYmdDate(data.date) &&
         isValidOptionalString(data, 'note', 0, 200) &&
+        (!('vehicle' in data) || data.vehicle == null || data.vehicle in ['car', 'bike']) &&
         isValidOptionalUpdatedAt(data) &&
         isValidOptionalExpireAt(data);
+    }
+
+    function isValidFeedback(data) {
+      return hasOnlyAllowedFields(['category', 'message', 'contactEmail', 'appVersion', 'appBuild', 'vehicle', 'platform', 'uid', 'createdAt']) &&
+        hasRequiredFields(['category', 'message', 'createdAt']) &&
+        data.category is string &&
+        data.category in ['feature', 'bug', 'ui', 'cloud', 'general'] &&
+        validStringLength(data.message, 5, 1000) &&
+        (!('contactEmail' in data) || data.contactEmail == null || validStringLength(data.contactEmail, 0, 120)) &&
+        (!('appVersion' in data) || data.appVersion == null || validStringLength(data.appVersion, 1, 32)) &&
+        (!('appBuild' in data) || data.appBuild == null || validStringLength(data.appBuild, 1, 32)) &&
+        (!('vehicle' in data) || data.vehicle == null || (data.vehicle is string && data.vehicle in ['car', 'bike'])) &&
+        (!('platform' in data) || data.platform == null || (data.platform is string && data.platform in ['android', 'ios', 'web'])) &&
+        (!('uid' in data) || data.uid == null || (isAuthenticated() && data.uid is string && data.uid == request.auth.uid)) &&
+        ((data.createdAt is timestamp) || validStringLength(data.createdAt, 1, 64));
     }
 
     // ===============================================================
@@ -208,6 +319,12 @@ service cloud.firestore {
     // ===============================================================
 
     match /users/{userId} {
+      // Top-level user summary document (keeps /users/{userId} visible & queryable in Firebase Console)
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUserSummary(request.resource.data, userId);
+      allow update: if isOwner(userId) && areImmutableFieldsUnchanged(['uid']) && isValidUserSummary(request.resource.data, userId);
+      allow delete: if isOwner(userId);
+
       // User profile singleton document
       match /meta/profile {
         allow read: if isOwner(userId);
@@ -232,6 +349,14 @@ service cloud.firestore {
         allow delete: if isOwner(userId);
       }
 
+      // Tamper-proof monthly report export quota (enforced by server request.time; cannot be deleted or backdated)
+      match /meta/exportQuota {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidExportQuotaCreate(request.resource.data);
+        allow update: if isOwner(userId) && isValidExportQuotaUpdate(request.resource.data, resource.data);
+        allow delete: if false;
+      }
+
       // User income/expense transaction entries
       match /entries/{entryId} {
         allow read: if isOwner(userId);
@@ -239,6 +364,12 @@ service cloud.firestore {
         allow update: if isOwner(userId) && uidNotModified() && areImmutableFieldsUnchanged(['id']) && isValidEntry(request.resource.data, entryId);
         allow delete: if isOwner(userId);
       }
+    }
+
+    // Write-only in-app feedback dropbox (guests and signed-in users can create; no client can read, update, or delete)
+    match /feedback/{feedbackId} {
+      allow read, update, delete: if false;
+      allow create: if isValidFeedback(request.resource.data);
     }
 
     // Default deny for all other paths

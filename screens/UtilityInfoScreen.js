@@ -1,9 +1,19 @@
-import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Linking, Alert } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Linking, Alert, TextInput, ActivityIndicator, KeyboardAvoidingView, Platform, DeviceEventEmitter } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Feather } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
+import * as StoreReview from 'expo-store-review';
 import Constants from 'expo-constants';
+import { useAuth } from '../context/AuthContext';
+import { useProfile } from '../context/ProfileContext';
+import { FEEDBACK_CATEGORIES, submitFeedback } from '../services/feedbackService';
+import { syncSettingsUpsert } from '../services/cloudSync';
+import { trackEvent } from '../services/analytics';
+
+const IS_EXPO_GO = Constants.appOwnership === 'expo' || Constants.executionEnvironment === 'storeClient';
+const getRatedStorageKey = (targetUid) => (targetUid ? `rt_has_rated_user_${targetUid}` : 'rt_has_rated_guest');
 
 const C = {
   bg: '#0f1117',
@@ -21,6 +31,64 @@ const C = {
 
 export default function UtilityInfoScreen({ navigation, route }) {
   const type = route.params?.type || 'about';
+  const { user, uid } = useAuth();
+  const { profile } = useProfile();
+
+  const [fbCategory, setFbCategory] = useState('feature');
+  const [fbMessage, setFbMessage] = useState('');
+  const [fbEmail, setFbEmail] = useState(user?.email || '');
+  const [fbSending, setFbSending] = useState(false);
+  const [fbSent, setFbSent] = useState(false);
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const [hasRated, setHasRated] = useState(false);
+  const [ratingStateLoaded, setRatingStateLoaded] = useState(false);
+
+  useEffect(() => {
+    if (user?.email && !fbEmail) {
+      setFbEmail(user.email);
+    }
+  }, [user?.email]);
+
+  useEffect(() => {
+    let mounted = true;
+    const key = getRatedStorageKey(uid);
+
+    const loadRatedState = async () => {
+      try {
+        const val = await AsyncStorage.getItem(key);
+        if (mounted) {
+          setHasRated(val === 'true');
+          setRatingStateLoaded(true);
+        }
+      } catch {
+        if (mounted) {
+          setHasRated(false);
+          setRatingStateLoaded(true);
+        }
+      }
+    };
+
+    setRatingStateLoaded(false);
+    loadRatedState();
+
+    const syncSub = DeviceEventEmitter.addListener('CLOUD_DATA_SYNCED', (payload) => {
+      if (!mounted || !uid) return;
+      if (typeof payload?.hasRatedApp === 'boolean') {
+        setHasRated(payload.hasRatedApp);
+        setRatingStateLoaded(true);
+      } else {
+        loadRatedState();
+      }
+    });
+
+    const focusUnsub = navigation.addListener('focus', loadRatedState);
+
+    return () => {
+      mounted = false;
+      syncSub.remove();
+      focusUnsub();
+    };
+  }, [uid, type, navigation]);
 
   const appVersion = Constants.expoConfig?.version || 'Unknown';
   const appBuild = Constants.expoConfig?.android?.versionCode || Constants.expoConfig?.ios?.buildNumber || 'Unknown';
@@ -34,14 +102,109 @@ export default function UtilityInfoScreen({ navigation, route }) {
     </View>
   );
 
-  const openEmail = (subject = '') => {
-    Linking.openURL(`mailto:contact.talharasheed@gmail.com?subject=${encodeURIComponent(subject)}`)
+  const openEmail = (subject = '', body = '') => {
+    const query = [`subject=${encodeURIComponent(subject)}`];
+    if (body) {
+      query.push(`body=${encodeURIComponent(body)}`);
+    }
+    Linking.openURL(`mailto:contact.talharasheed@gmail.com?${query.join('&')}`)
       .catch(() => Alert.alert('Error', 'Could not open email client.'));
+  };
+
+  const openFeedbackEmail = () => {
+    const catObj = FEEDBACK_CATEGORIES.find((c) => c.key === fbCategory);
+    const categoryLabel = catObj ? catObj.label : 'General';
+    const subject = `RideXpense Feedback & Support — ${categoryLabel}`;
+    const vehicleLabel = profile?.vehicle === 'bike' ? 'Bike Rider' : 'Car Driver';
+    const trimmedMsg = fbMessage.trim();
+    const lines = [
+      `Category: ${categoryLabel}`,
+      `App Version: ${appVersion} (Build ${appBuild})`,
+      `Vehicle: ${vehicleLabel}`,
+      '',
+      'Message:',
+      trimmedMsg || '',
+    ];
+    openEmail(subject, lines.join('\n'));
   };
 
   const copyEmail = async () => {
     await Clipboard.setStringAsync('contact.talharasheed@gmail.com');
     Alert.alert('Copied', 'Email address copied to clipboard.');
+  };
+
+  const openPlayStore = async () => {
+    const marketUrl = 'market://details?id=com.talhalabs.ridexpense';
+    const webUrl = 'https://play.google.com/store/apps/details?id=com.talhalabs.ridexpense';
+    try {
+      const canOpenMarket = await Linking.canOpenURL(marketUrl);
+      await Linking.openURL(canOpenMarket ? marketUrl : webUrl);
+      return true;
+    } catch {
+      try {
+        await Linking.openURL(webUrl);
+        return true;
+      } catch {
+        Alert.alert('Error', 'Could not open Google Play Store.');
+        return false;
+      }
+    }
+  };
+
+  const handleRateNow = async () => {
+    setReviewLoading(true);
+    let completed = false;
+    try {
+      if (IS_EXPO_GO) {
+        completed = await openPlayStore();
+      } else {
+        const available = await StoreReview.isAvailableAsync();
+        if (available) {
+          const startMs = Date.now();
+          await StoreReview.requestReview();
+          const elapsedMs = Date.now() - startMs;
+          completed = elapsedMs < 600 ? await openPlayStore() : true;
+        } else {
+          completed = await openPlayStore();
+        }
+      }
+    } catch {
+      completed = await openPlayStore();
+    } finally {
+      setReviewLoading(false);
+    }
+
+    if (completed) {
+      trackEvent('in_app_review_requested', { auth_state: uid ? 'signed_in' : 'guest' });
+      await AsyncStorage.setItem(getRatedStorageKey(uid), 'true').catch(() => {});
+      if (uid) {
+        syncSettingsUpsert(uid, { hasRatedApp: true }).catch(() => {});
+      }
+      setHasRated(true);
+    }
+  };
+
+  const handleSendFeedback = async () => {
+    if (fbMessage.trim().length < 5) {
+      Alert.alert('Too Short', 'Please write at least 5 characters so we can understand your feedback.');
+      return;
+    }
+    setFbSending(true);
+    try {
+      await submitFeedback({
+        category: fbCategory,
+        message: fbMessage,
+        contactEmail: fbEmail,
+        vehicle: profile?.vehicle || null,
+      });
+      trackEvent('feedback_submitted', { category: fbCategory });
+      setFbSent(true);
+      setFbMessage('');
+    } catch (e) {
+      Alert.alert('Could Not Send', e?.message || 'Please check your internet connection or send via email below.');
+    } finally {
+      setFbSending(false);
+    }
   };
 
   if (type === 'about') {
@@ -153,27 +316,118 @@ export default function UtilityInfoScreen({ navigation, route }) {
   }
 
   if (type === 'feedback') {
+    const canSubmit = fbMessage.trim().length >= 5 && !fbSending;
     return (
       <SafeAreaView style={s.safeArea}>
-        {renderHeader('Feedback')}
-        <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
-          <View style={[s.heroIconWrap, { backgroundColor: `${C.tertiary}18`, marginBottom: 16 }]}>
-            <Feather name="message-square" size={28} color={C.tertiary} />
-          </View>
-          <Text style={s.title}>Send Feedback</Text>
-          <Text style={s.subtitle}>Help us improve the RideXpense experience.</Text>
+        {renderHeader('Feedback & Support')}
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+            <View style={[s.heroIconWrap, { backgroundColor: `${C.tertiary}18`, marginBottom: 16 }]}>
+              <Feather name="message-square" size={28} color={C.tertiary} />
+            </View>
+            <Text style={s.title}>Feedback & Support</Text>
+            <Text style={s.subtitle}>Share ideas, report issues, or get help from our team. Typical response within 24 hours.</Text>
 
-          <View style={s.infoCard}>
-            <Text style={s.body}>
-              Feedback submissions will be enabled in a future update.
-            </Text>
-          </View>
+            {fbSent ? (
+              <View style={[s.infoCard, { alignItems: 'center', paddingVertical: 28 }]}>
+                <View style={{ width: 56, height: 56, borderRadius: 28, backgroundColor: `${C.tertiary}18`, alignItems: 'center', justifyContent: 'center', marginBottom: 14 }}>
+                  <Feather name="check-circle" size={28} color={C.tertiary} />
+                </View>
+                <Text style={{ color: C.textPrimary, fontSize: 18, fontWeight: '800', marginBottom: 6 }}>
+                  Thank You!
+                </Text>
+                <Text style={[s.body, { textAlign: 'center' }]}>
+                  Your feedback has been sent directly to the RideXpense team.
+                </Text>
+                <TouchableOpacity
+                  style={[s.secondaryBtn, { width: '100%', marginTop: 20 }]}
+                  onPress={() => setFbSent(false)}
+                >
+                  <Text style={s.secondaryBtnText}>Send Another Message</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <>
+                <View style={s.infoCard}>
+                  <Text style={s.noteLabel}>CATEGORY</Text>
+                  <View style={s.catRow}>
+                    {FEEDBACK_CATEGORIES.map((item) => {
+                      const active = fbCategory === item.key;
+                      return (
+                        <TouchableOpacity
+                          key={item.key}
+                          style={[s.catChip, active && s.catChipActive]}
+                          activeOpacity={0.82}
+                          onPress={() => setFbCategory(item.key)}
+                          disabled={fbSending}
+                        >
+                          <Feather name={item.icon} size={14} color={active ? '#0d0096' : C.textMuted} />
+                          <Text style={[s.catChipTxt, active && s.catChipTxtActive]}>{item.label}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
 
-          <TouchableOpacity style={[s.actionBtn, { marginTop: 24 }]} onPress={() => openEmail('RideXpense Feedback')}>
-            <Feather name="mail" size={18} color="#0d0096" />
-            <Text style={s.actionBtnText}>Send Feedback via Email</Text>
-          </TouchableOpacity>
-        </ScrollView>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 18, marginBottom: 8 }}>
+                    <Text style={s.noteLabel}>YOUR MESSAGE</Text>
+                    <Text style={{ fontSize: 11, color: C.textDim }}>{fbMessage.length} / 1000</Text>
+                  </View>
+                  <TextInput
+                    style={s.feedbackTextarea}
+                    value={fbMessage}
+                    onChangeText={setFbMessage}
+                    placeholder="Tell us what you'd like to see improved or any issue you noticed..."
+                    placeholderTextColor={C.textDim}
+                    multiline
+                    textAlignVertical="top"
+                    maxLength={1000}
+                    editable={!fbSending}
+                  />
+
+                  <Text style={[s.noteLabel, { marginTop: 16, marginBottom: 8 }]}>CONTACT EMAIL (OPTIONAL)</Text>
+                  <TextInput
+                    style={s.feedbackInput}
+                    value={fbEmail}
+                    onChangeText={setFbEmail}
+                    placeholder="If you'd like a reply (optional)"
+                    placeholderTextColor={C.textDim}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    maxLength={120}
+                    editable={!fbSending}
+                  />
+                </View>
+
+                <TouchableOpacity
+                  style={[s.actionBtn, { marginTop: 20, opacity: canSubmit ? 1 : 0.45 }]}
+                  activeOpacity={0.85}
+                  onPress={handleSendFeedback}
+                  disabled={!canSubmit}
+                >
+                  {fbSending ? (
+                    <ActivityIndicator size="small" color="#0d0096" />
+                  ) : (
+                    <Feather name="send" size={18} color="#0d0096" />
+                  )}
+                  <Text style={s.actionBtnText}>{fbSending ? 'Sending...' : 'Send Feedback'}</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={s.secondaryBtn}
+                  onPress={openFeedbackEmail}
+                  disabled={fbSending}
+                >
+                  <Feather name="mail" size={17} color={C.textPrimary} />
+                  <Text style={s.secondaryBtnText}>Or Send via Email</Text>
+                </TouchableOpacity>
+              </>
+            )}
+          </ScrollView>
+        </KeyboardAvoidingView>
       </SafeAreaView>
     );
   }
@@ -189,43 +443,44 @@ export default function UtilityInfoScreen({ navigation, route }) {
           <Text style={s.title}>Legal & Privacy</Text>
           
           <View style={s.infoCard}>
-            <Text style={s.noteLabel}>1. PRIVACY</Text>
-            <Text style={[s.body, { marginTop: 8 }]}>RideXpense currently stores all financial records locally on the user's device.</Text>
-            <Text style={[s.body, { marginTop: 8 }]}>We do not collect, access, transmit, analyze or sell earnings, expenses or generated reports.</Text>
-            <Text style={[s.body, { marginTop: 8 }]}>Reports remain visible only to the user unless the user explicitly chooses to export or share them.</Text>
-            <Text style={[s.body, { marginTop: 8 }]}>Future versions may introduce optional cloud backup and synchronization features. Users will be informed before any cloud functionality is enabled.</Text>
+            <Text style={s.noteLabel}>1. PRIVACY & LOCAL-FIRST STORAGE</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>RideXpense is offline-first. By default, your income entries, expense entries, profile details, and preferences are stored locally on your device.</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>We do not sell your personal or financial data. Exported PDF and JPG reports remain on your device unless you explicitly choose to share them.</Text>
           </View>
 
           <View style={s.infoCard}>
-            <Text style={s.noteLabel}>2. DATA STORAGE</Text>
-            <Text style={[s.body, { marginTop: 8 }]}>All RideXpense data currently remains on the user's device.</Text>
-            <Text style={[s.body, { marginTop: 8 }]}>This includes:</Text>
+            <Text style={s.noteLabel}>2. OPTIONAL CLOUD BACKUP & SYNC</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>If you choose to sign in with Google or Email & Password, RideXpense backs up the following to your private Cloud Firestore account so you can restore your data across devices:</Text>
             <View style={{ marginTop: 4, paddingLeft: 8 }}>
-              <Text style={s.bulletPoint}>• Income records</Text>
-              <Text style={s.bulletPoint}>• Expense records</Text>
-              <Text style={s.bulletPoint}>• Analytics</Text>
-              <Text style={s.bulletPoint}>• Generated reports</Text>
-              <Text style={s.bulletPoint}>• Notification preferences</Text>
+              <Text style={s.bulletPoint}>• Income and expense entries</Text>
+              <Text style={s.bulletPoint}>• Profile details (name, vehicle, optional gender, ride platforms, and avatar ID or compressed profile photo)</Text>
+              <Text style={s.bulletPoint}>• App and report preferences</Text>
             </View>
-            <Text style={[s.body, { marginTop: 4 }]}>RideXpense Team cannot access this information.</Text>
-            <Text style={[s.body, { marginTop: 8 }]}>Users retain full ownership and control of their data.</Text>
+            <Text style={[s.body, { marginTop: 4 }]}>If you sign in and decline restoring an existing backup, that old cloud backup is scheduled for permanent deletion after 7 days (you can restore it anytime within those 7 days by signing in again).</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>You retain full ownership of your data and may sign out or use RideXpense locally at any time.</Text>
           </View>
 
           <View style={s.infoCard}>
-            <Text style={s.noteLabel}>3. NOTIFICATIONS</Text>
-            <Text style={[s.body, { marginTop: 8 }]}>RideXpense requests notification permission only for:</Text>
+            <Text style={s.noteLabel}>3. ANONYMOUS ANALYTICS & IN-APP FEEDBACK</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>RideXpense uses Google Analytics for Firebase (GA4) to understand app usage and improve the experience. This includes screens visited, feature usage (such as adding entries or exporting reports), and anonymous driver segments (vehicle type, optional gender, selected platforms, and rounded amount ranges).</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>Your name, email address, entry notes, and exact personal transaction amounts are never sent to analytics.</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>If you choose to submit feedback using the in-app Feedback form, your selected category, message, app version, and optional contact email are sent directly to our support inbox in Cloud Firestore so we can improve the app.</Text>
+          </View>
+
+          <View style={s.infoCard}>
+            <Text style={s.noteLabel}>4. NOTIFICATIONS</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>RideXpense requests notification permission for:</Text>
             <View style={{ marginTop: 4, paddingLeft: 8 }}>
-              <Text style={s.bulletPoint}>• Income reminders</Text>
-              <Text style={s.bulletPoint}>• Expense reminders</Text>
-              <Text style={s.bulletPoint}>• Monthly insights</Text>
-              <Text style={s.bulletPoint}>• Report completion notifications</Text>
+              <Text style={s.bulletPoint}>• Daily income and expense reminders (while actively using the app)</Text>
+              <Text style={s.bulletPoint}>• Monthly insights and report export confirmations</Text>
+              <Text style={s.bulletPoint}>• Optional cloud backup reminder for active local-only users</Text>
+              <Text style={s.bulletPoint}>• Occasional monthly re-engagement reminder if inactive</Text>
             </View>
-            <Text style={[s.body, { marginTop: 4 }]}>Internal notifications are designed to assist record keeping and remain non-intrusive.</Text>
-            <Text style={[s.body, { marginTop: 8 }]}>Users may disable notifications at any time from system settings.</Text>
+            <Text style={[s.body, { marginTop: 4 }]}>You can manage or disable notifications at any time from Notification Preferences or system settings.</Text>
           </View>
 
           <View style={s.infoCard}>
-            <Text style={s.noteLabel}>4. TERMS OF USE</Text>
+            <Text style={s.noteLabel}>5. TERMS OF USE</Text>
             <Text style={[s.body, { marginTop: 8 }]}>RideXpense is intended solely as a personal financial tracking tool for ride-hailing drivers.</Text>
             <Text style={[s.body, { marginTop: 8 }]}>The application does not provide:</Text>
             <View style={{ marginTop: 4, paddingLeft: 8 }}>
@@ -238,7 +493,7 @@ export default function UtilityInfoScreen({ navigation, route }) {
           </View>
 
           <View style={s.infoCard}>
-            <Text style={s.noteLabel}>5. CONTACT INFORMATION</Text>
+            <Text style={s.noteLabel}>6. CONTACT INFORMATION</Text>
             <Text style={[s.body, { marginTop: 8, color: C.textPrimary }]}>Developer: RideXpense Team</Text>
             <Text style={[s.body, { marginTop: 4 }]}>Tagline: Because Every Drop of Fuel Counts.</Text>
             <Text style={[s.body, { marginTop: 4 }]}>Support Email: contact.talharasheed@gmail.com</Text>
@@ -260,6 +515,9 @@ export default function UtilityInfoScreen({ navigation, route }) {
   }
 
   if (type === 'rate-app') {
+    const showRateButton = ratingStateLoaded && !hasRated;
+    const showThankYou = ratingStateLoaded && hasRated;
+
     return (
       <SafeAreaView style={s.safeArea}>
         {renderHeader('Rate RideXpense')}
@@ -267,14 +525,38 @@ export default function UtilityInfoScreen({ navigation, route }) {
           <View style={[s.heroIconWrap, { backgroundColor: '#fbbf2418', marginBottom: 16 }]}>
             <Feather name="star" size={28} color="#fbbf24" />
           </View>
-          <Text style={s.title}>Rate RideXpense</Text>
-          <Text style={s.subtitle}>Coming soon to the Play Store!</Text>
+          <Text style={s.title}>
+            {showThankYou ? 'Thank You for Rating!' : 'Enjoying RideXpense?'}
+          </Text>
+          <Text style={s.subtitle}>
+            {showThankYou
+              ? 'Your support helps fellow drivers discover RideXpense.'
+              : 'Rate RideXpense right inside the app — takes less than 5 seconds.'}
+          </Text>
 
           <View style={s.infoCard}>
             <Text style={s.body}>
-              Rating will become available after the Play Store launch.
+              {showThankYou
+                ? 'We really appreciate you taking the time to rate RideXpense on Google Play. Keep driving safely and tracking every ride!'
+                : 'If RideXpense helps you track your rides, fuel, and real take-home profit, your rating helps fellow drivers discover the app on Google Play!'}
             </Text>
           </View>
+
+          {showRateButton ? (
+            <TouchableOpacity
+              style={[s.actionBtn, { marginTop: 24 }]}
+              activeOpacity={0.85}
+              onPress={handleRateNow}
+              disabled={reviewLoading}
+            >
+              {reviewLoading ? (
+                <ActivityIndicator size="small" color="#0d0096" />
+              ) : (
+                <Feather name="star" size={18} color="#0d0096" />
+              )}
+              <Text style={s.actionBtnText}>Rate Now</Text>
+            </TouchableOpacity>
+          ) : null}
         </ScrollView>
       </SafeAreaView>
     );
@@ -323,4 +605,54 @@ const s = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
   },
   secondaryBtnText: { color: C.textPrimary, fontSize: 16, fontWeight: '700' },
+  catRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 10,
+  },
+  catChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
+    backgroundColor: C.bg,
+    borderWidth: 1,
+    borderColor: C.border,
+  },
+  catChipActive: {
+    backgroundColor: C.primary,
+    borderColor: C.primary,
+  },
+  catChipTxt: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: C.textMuted,
+  },
+  catChipTxtActive: {
+    color: '#0d0096',
+    fontWeight: '700',
+  },
+  feedbackTextarea: {
+    backgroundColor: C.bg,
+    borderRadius: 14,
+    padding: 14,
+    minHeight: 120,
+    fontSize: 14,
+    color: C.textPrimary,
+    borderWidth: 1,
+    borderColor: C.border,
+  },
+  feedbackInput: {
+    backgroundColor: C.bg,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 14,
+    color: C.textPrimary,
+    borderWidth: 1,
+    borderColor: C.border,
+  },
 });

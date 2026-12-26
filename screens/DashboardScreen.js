@@ -17,9 +17,9 @@ import { formatK } from '../utils/format';
 import { MonthContext } from '../context/MonthContext';
 import { useProfile } from '../context/ProfileContext';
 import { useNotifications } from '../context/NotificationContext';
+import { useTutorial } from '../context/TutorialContext';
 import ProfileHeader from '../components/ProfileHeader';
 import MonthYearPickerModal from '../components/MonthYearPickerModal';
-import AppTutorialModal from '../components/AppTutorialModal';
 
 const W = Dimensions.get('window').width;
 
@@ -81,8 +81,10 @@ function smartDate(dateStr, entryId) {
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const yesterday = new Date(today); yesterday.setDate(yesterday.getDate() - 1);
   let timeStr = '';
-  if (entryId && entryId > 1000000000000) {
-    const t = new Date(entryId);
+  const tsMatch = typeof entryId === 'number' ? entryId : /^(\d{13})\b/.exec(String(entryId || ''))?.[1];
+  const tsNum = tsMatch ? Number(tsMatch) : NaN;
+  if (Number.isFinite(tsNum) && tsNum > 1000000000000) {
+    const t = new Date(tsNum);
     timeStr = t.toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit', hour12: true });
   } else {
     timeStr = entryDate.toLocaleString('en', { day: 'numeric', month: 'short' });
@@ -155,10 +157,15 @@ export default function DashboardScreen({ navigation }) {
   const { selectedMonth, selectedYear, setMonth, setYear } = useContext(MonthContext);
   const { profile } = useProfile();
   const { osPermission, requestOSPermission } = useNotifications();
+  const { active: tutorialActive, checked: tutorialChecked, currentStep, startTutorial, registerTarget } = useTutorial();
   const [entries, setEntries] = useState([]);
   const [showMonthModal, setShowMonthModal] = useState(false);
-  const [showTutorial, setShowTutorial] = useState(false);
-  const [tutorialChecked, setTutorialChecked] = useState(false);
+  const scrollRef = useRef(null);
+  const todayCardRef = useRef(null);
+  const incomeCardRef = useRef(null);
+  const expenseCardRef = useRef(null);
+  const savingsCardRef = useRef(null);
+  const rateCardRef = useRef(null);
   const [chartType, setChartType] = useState('expense');
   const typeRef = useRef('expense');
   const scrollY = useRef(new Animated.Value(0)).current;
@@ -268,7 +275,7 @@ export default function DashboardScreen({ navigation }) {
   const padTwo = (n) => n.toString().padStart(2, '0');
   const nowD = new Date();
   const today = `${nowD.getFullYear()}-${padTwo(nowD.getMonth() + 1)}-${padTwo(nowD.getDate())}`;
-  const td = currentMonthEntries.filter(e => e.date === today);
+  const td = entries.filter(e => e?.date === today);
   const tI = calculateTotals(td).income;
 
   const { expensePieData, incomePieData, totalExpense, totalIncomeBreakdown } = useMemo(() => {
@@ -407,50 +414,37 @@ export default function DashboardScreen({ navigation }) {
     subtitle = "Stay safe on the road.";
   }
 
-  // First-time user walkthrough tutorial (shown once, replayable from Settings)
+  // Register live spotlight target refs for the walkthrough tutorial
   React.useEffect(() => {
-    let timer;
-    let mounted = true;
-    AsyncStorage.getItem('rt_tutorial_completed')
-      .then((done) => {
-        if (!mounted) return;
-        setTutorialChecked(true);
-        if (done !== 'true') {
-          timer = setTimeout(() => {
-            if (mounted) setShowTutorial(true);
-          }, 500);
-        }
-      })
-      .catch(() => {
-        if (mounted) setTutorialChecked(true);
-      });
+    registerTarget('today_summary', todayCardRef);
+    registerTarget('total_income', incomeCardRef);
+    registerTarget('total_expenses', expenseCardRef);
+    registerTarget('net_savings', savingsCardRef);
+    registerTarget('savings_rate', rateCardRef);
 
     const replaySub = DeviceEventEmitter.addListener('OPEN_APP_TUTORIAL', () => {
-      setShowTutorial(true);
+      startTutorial();
     });
+    return () => replaySub.remove();
+  }, [registerTarget, startTutorial]);
 
-    return () => {
-      mounted = false;
-      clearTimeout(timer);
-      replaySub.remove();
-    };
-  }, []);
-
-  const handleCompleteTutorial = useCallback(() => {
-    setShowTutorial(false);
-    AsyncStorage.setItem('rt_tutorial_completed', 'true').catch(() => {});
-  }, []);
+  // Reset scroll offset to top when tutorial spotlights Dashboard cards
+  React.useEffect(() => {
+    if (tutorialActive && currentStep?.screen === 'Dashboard') {
+      scrollRef.current?.scrollTo?.({ y: 0, animated: false });
+    }
+  }, [tutorialActive, currentStep?.screen]);
 
   // Automatic Notification Request (waits until first-time tutorial finishes)
   React.useEffect(() => {
     let timeout;
-    if (tutorialChecked && !showTutorial && osPermission === 'undetermined') {
+    if (tutorialChecked && !tutorialActive && osPermission === 'undetermined') {
       timeout = setTimeout(() => {
         requestOSPermission().catch(() => {});
       }, 900);
     }
     return () => clearTimeout(timeout);
-  }, [tutorialChecked, showTutorial, osPermission, requestOSPermission]);
+  }, [tutorialChecked, tutorialActive, osPermission, requestOSPermission]);
 
   const DiffBadge = ({ d, positiveIsGood = true }) => {
     if (!d) return null;
@@ -497,6 +491,7 @@ export default function DashboardScreen({ navigation }) {
       </Animated.View>
 
       <Animated.ScrollView
+        ref={scrollRef}
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 32 }}
         showsVerticalScrollIndicator={false}
         onScroll={Animated.event(
@@ -531,7 +526,7 @@ export default function DashboardScreen({ navigation }) {
         </Animated.View>
 
         {/* Today Summary */}
-        <View style={s.todayCard}>
+        <View ref={todayCardRef} collapsable={false} style={s.todayCard}>
           <View style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: 4, backgroundColor: C.primary, borderTopLeftRadius: 24, borderBottomLeftRadius: 24 }} />
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
             <Text style={s.todayLabel}>TODAY'S SUMMARY</Text>
@@ -550,7 +545,7 @@ export default function DashboardScreen({ navigation }) {
 
         {/* 2x2 Cards */}
         <View style={s.grid}>
-          <Pressable delayPressIn={75} style={({ pressed }) => [s.card, pressed && { backgroundColor: 'rgba(74, 222, 128, 0.15)' }]}>
+          <Pressable ref={incomeCardRef} collapsable={false} delayPressIn={75} style={({ pressed }) => [s.card, pressed && { backgroundColor: 'rgba(74, 222, 128, 0.15)' }]}>
             <View style={[s.cardIconWrap, { backgroundColor: 'rgba(74, 222, 128, 0.1)' }]}>
               <MaterialCommunityIcons name="wallet" size={16} color="#4ade80" />
             </View>
@@ -561,7 +556,7 @@ export default function DashboardScreen({ navigation }) {
             </View>
             <DiffBadge d={dInc} positiveIsGood={true} />
           </Pressable>
-          <Pressable delayPressIn={75} style={({ pressed }) => [s.card, pressed && { backgroundColor: 'rgba(244, 63, 94, 0.15)' }]}>
+          <Pressable ref={expenseCardRef} collapsable={false} delayPressIn={75} style={({ pressed }) => [s.card, pressed && { backgroundColor: 'rgba(244, 63, 94, 0.15)' }]}>
             <View style={[s.cardIconWrap, { backgroundColor: 'rgba(244, 63, 94, 0.1)' }]}>
               <MaterialCommunityIcons name="receipt" size={16} color="#f43f5e" />
             </View>
@@ -572,7 +567,7 @@ export default function DashboardScreen({ navigation }) {
             </View>
             <DiffBadge d={dExp} positiveIsGood={false} />
           </Pressable>
-          <Pressable delayPressIn={75} style={({ pressed }) => [s.card, pressed && { backgroundColor: net > 0 ? 'rgba(74, 222, 128, 0.15)' : (net < 0 ? 'rgba(244, 63, 94, 0.15)' : 'rgba(192, 193, 255, 0.15)') }]}>
+          <Pressable ref={savingsCardRef} collapsable={false} delayPressIn={75} style={({ pressed }) => [s.card, pressed && { backgroundColor: net > 0 ? 'rgba(74, 222, 128, 0.15)' : (net < 0 ? 'rgba(244, 63, 94, 0.15)' : 'rgba(192, 193, 255, 0.15)') }]}>
             <View style={[s.cardIconWrap, { backgroundColor: 'rgba(56, 189, 248, 0.1)' }]}>
               <MaterialCommunityIcons name="piggy-bank" size={16} color="#38bdf8" />
             </View>
@@ -583,7 +578,7 @@ export default function DashboardScreen({ navigation }) {
             </View>
             <DiffBadge d={dNet} positiveIsGood={true} />
           </Pressable>
-          <Pressable delayPressIn={75} style={({ pressed }) => [s.card, pressed && { backgroundColor: rate > 0 ? 'rgba(74, 222, 128, 0.15)' : (rate < 0 ? 'rgba(244, 63, 94, 0.15)' : 'rgba(192, 193, 255, 0.15)') }]}>
+          <Pressable ref={rateCardRef} collapsable={false} delayPressIn={75} style={({ pressed }) => [s.card, pressed && { backgroundColor: rate > 0 ? 'rgba(74, 222, 128, 0.15)' : (rate < 0 ? 'rgba(244, 63, 94, 0.15)' : 'rgba(192, 193, 255, 0.15)') }]}>
             <View style={[s.cardIconWrap, { backgroundColor: 'rgba(192, 193, 255, 0.1)' }]}>
               <MaterialCommunityIcons name="chart-line" size={16} color="#c0c1ff" />
             </View>
@@ -683,12 +678,6 @@ export default function DashboardScreen({ navigation }) {
           setMonth(m);
           setYear(y);
         }}
-      />
-
-      {/* First-time App Walkthrough Tutorial */}
-      <AppTutorialModal
-        visible={showTutorial}
-        onComplete={handleCompleteTutorial}
       />
 
     </View>

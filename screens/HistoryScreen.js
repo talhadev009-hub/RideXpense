@@ -9,6 +9,7 @@ import { useFocusEffect, useRoute } from '@react-navigation/native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { MonthContext } from '../context/MonthContext';
 import { useAuth } from '../context/AuthContext';
+import { useProfile } from '../context/ProfileContext';
 import { useNotifications } from '../context/NotificationContext';
 import { syncEntryDelete } from '../services/cloudSync';
 import { trackEvent } from '../services/analytics';
@@ -62,8 +63,10 @@ function smartDate(dateStr, entryId) {
   const today = new Date(); today.setHours(0,0,0,0);
   const yesterday = new Date(today); yesterday.setDate(yesterday.getDate()-1);
   let timeStr = '';
-  if (entryId && entryId > 1000000000000) {
-    const t = new Date(entryId);
+  const tsMatch = typeof entryId === 'number' ? entryId : /^(\d{13})\b/.exec(String(entryId || ''))?.[1];
+  const tsNum = tsMatch ? Number(tsMatch) : NaN;
+  if (Number.isFinite(tsNum) && tsNum > 1000000000000) {
+    const t = new Date(tsNum);
     timeStr = t.toLocaleTimeString('en', { hour:'numeric', minute:'2-digit', hour12:true });
   } else {
     timeStr = entryDate.toLocaleString('en', { day:'numeric', month:'short' });
@@ -98,9 +101,10 @@ export default function HistoryScreen({ navigation }) {
       return route.params.selectedYear;
     }
     return selectedYear;
-    return selectedYear;
   });
   const { uid } = useAuth();
+  const { hasChangedVehicle } = useProfile();
+  const [vehicleFilter, setVehicleFilter] = useState('all'); // 'all' | 'car' | 'bike'
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [pendingDeleteId, setPendingDeleteId] = useState(null);
   const [isReportsView, setIsReportsView] = useState(() => Boolean(route.params?.fromReports));
@@ -217,7 +221,7 @@ export default function HistoryScreen({ navigation }) {
   const confirmDelete = async () => {
     if (pendingDeleteId === null) return;
     const deletedId = pendingDeleteId;
-    const updated = entries.filter(e=>e.id!==deletedId);
+    const updated = entries.filter(e => String(e.id) !== String(deletedId));
     await AsyncStorage.setItem('rt_entries', JSON.stringify(updated));
     if (uid) {
       syncEntryDelete(uid, deletedId).catch(() => {});
@@ -229,7 +233,10 @@ export default function HistoryScreen({ navigation }) {
     showToast('Entry deleted successfully!');
   };
 
-  const cur    = getMonthlyEntries(entries, localMonth, localYear);
+  const monthlyEntries = getMonthlyEntries(entries, localMonth, localYear);
+  const cur = (hasChangedVehicle && vehicleFilter !== 'all')
+    ? monthlyEntries.filter((e) => e.vehicle === vehicleFilter)
+    : monthlyEntries;
   const sorted = [...cur].sort((a,b) => {
     const dateDiff = new Date(b.date) - new Date(a.date);
     if (dateDiff !== 0) return dateDiff;
@@ -295,6 +302,36 @@ export default function HistoryScreen({ navigation }) {
                 </View>
               </Pressable>
             </View>
+
+            {/* Conditional Vehicle Filter (only shown after user has switched vehicles) */}
+            {hasChangedVehicle ? (
+              <View style={s.vehicleFilterRow}>
+                {[
+                  { key: 'all', label: 'All Vehicles', icon: 'apps' },
+                  { key: 'car', label: 'Car', icon: 'car' },
+                  { key: 'bike', label: 'Bike', icon: 'motorbike' },
+                ].map((opt) => {
+                  const active = vehicleFilter === opt.key;
+                  return (
+                    <TouchableOpacity
+                      key={opt.key}
+                      style={[s.vehicleFilterPill, active && s.vehicleFilterPillActive]}
+                      activeOpacity={0.82}
+                      onPress={() => setVehicleFilter(opt.key)}
+                    >
+                      <MaterialCommunityIcons
+                        name={opt.icon}
+                        size={14}
+                        color={active ? '#0d0096' : C.textMuted}
+                      />
+                      <Text style={[s.vehicleFilterTxt, active && s.vehicleFilterTxtActive]}>
+                        {opt.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            ) : null}
           </>
         }
         ListEmptyComponent={
@@ -320,7 +357,21 @@ export default function HistoryScreen({ navigation }) {
               </View>
               <View style={{ flex:1 }}>
                 <Text style={s.entryTitle}>{e.note || e.category}</Text>
-                <Text style={s.entrySub}>{smartDate(e.date, e.id)}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
+                  <Text style={[s.entrySub, { marginTop: 0 }]}>{smartDate(e.date, e.id)}</Text>
+                  {hasChangedVehicle && (e.vehicle === 'car' || e.vehicle === 'bike') ? (
+                    <View style={s.vehicleBadge}>
+                      <MaterialCommunityIcons
+                        name={e.vehicle === 'bike' ? 'motorbike' : 'car'}
+                        size={11}
+                        color={C.primary}
+                      />
+                      <Text style={s.vehicleBadgeTxt}>
+                        {e.vehicle === 'bike' ? 'Bike' : 'Car'}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
               </View>
               <View style={{ alignItems:'flex-end', gap:6 }}>
                 <Text style={[s.entryAmt, { color: isInc ? C.tertiary : C.error }]}>
@@ -387,6 +438,51 @@ const s = StyleSheet.create({
   summaryLabel: { fontSize:11, fontWeight:'600', color:'#c7c4d7', letterSpacing:0.5, textTransform:'uppercase' },
   summaryCurrency: { fontSize:15, fontWeight:'600' },
   summaryVal: { fontSize:26, fontWeight:'800', letterSpacing:-0.5 },
+  vehicleFilterRow: {
+    flexDirection: 'row',
+    backgroundColor: '#191b22',
+    borderRadius: 14,
+    padding: 4,
+    gap: 6,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#282a30',
+  },
+  vehicleFilterPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  vehicleFilterPillActive: {
+    backgroundColor: '#c0c1ff',
+  },
+  vehicleFilterTxt: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#c7c4d7',
+  },
+  vehicleFilterTxtActive: {
+    color: '#0d0096',
+    fontWeight: '700',
+  },
+  vehicleBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: 'rgba(192, 193, 255, 0.12)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  vehicleBadgeTxt: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#c0c1ff',
+  },
   // List
   // List
   listWrap: { gap: 16 },

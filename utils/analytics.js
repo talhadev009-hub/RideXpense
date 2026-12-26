@@ -1,16 +1,18 @@
 export function getMonthlyEntries(entries, month, year) {
+  if (!Array.isArray(entries)) return [];
   const monthKey = `${year}-${String(month + 1).padStart(2, '0')}`;
-  return entries.filter(entry => entry.date.startsWith(monthKey));
+  return entries.filter(entry => typeof entry?.date === 'string' && entry.date.startsWith(monthKey));
 }
 
 export function calculateTotals(entries) {
-  const income = entries
-    .filter(entry => entry.type === 'income')
-    .reduce((sum, entry) => sum + entry.amount, 0);
+  const safe = Array.isArray(entries) ? entries : [];
+  const income = safe
+    .filter(entry => entry?.type === 'income')
+    .reduce((sum, entry) => sum + (Number(entry?.amount) || 0), 0);
 
-  const expense = entries
-    .filter(entry => entry.type === 'expense')
-    .reduce((sum, entry) => sum + entry.amount, 0);
+  const expense = safe
+    .filter(entry => entry?.type === 'expense')
+    .reduce((sum, entry) => sum + (Number(entry?.amount) || 0), 0);
 
   return {
     income,
@@ -20,10 +22,12 @@ export function calculateTotals(entries) {
 }
 
 export function getCategoryBreakdown(entries) {
-  return entries
-    .filter(entry => entry.type === 'expense')
+  const safe = Array.isArray(entries) ? entries : [];
+  return safe
+    .filter(entry => entry?.type === 'expense')
     .reduce((totals, entry) => {
-      totals[entry.category] = (totals[entry.category] || 0) + entry.amount;
+      const cat = entry?.category || 'Other';
+      totals[cat] = (totals[cat] || 0) + (Number(entry?.amount) || 0);
       return totals;
     }, {});
 }

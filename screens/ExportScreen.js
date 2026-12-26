@@ -13,6 +13,7 @@ import {
   TouchableHighlight,
   PanResponder,
   InteractionManager,
+  DeviceEventEmitter,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -24,6 +25,14 @@ import { captureRef } from 'react-native-view-shot';
 import { Feather } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { trackEvent } from '../services/analytics';
+import { safeParseEntries } from '../services/cloudSync';
+import { useAuth } from '../context/AuthContext';
+import {
+  consumeExportQuota,
+  fetchExportQuota,
+  FIRST_MONTH_EXPORT_LIMIT,
+  MONTHLY_EXPORT_LIMIT,
+} from '../services/exportQuota';
 import ProfileAvatar, { isPresetAvatar } from '../components/Avatar';
 import Svg, {
   Circle,
@@ -157,7 +166,19 @@ function formatEntryDay(dateString) {
   return parsed.toLocaleString('en', { month: 'short', day: 'numeric' });
 }
 
-function generatePdfHtml(report, profile) {
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function generatePdfHtml(report, profile, reportPreferences = {}, profileImage = null) {
+  const showDriverType = reportPreferences?.showDriverType !== false;
+  const showPlatform = reportPreferences?.showPlatform !== false;
+  const showProfilePhoto = reportPreferences?.showProfilePhoto !== false;
   const driverType = profile?.vehicle === 'bike' ? 'Bike Driver' : 'Car Driver';
   const allPlatforms = profile?.platforms && Array.isArray(profile.platforms) ? profile.platforms : [];
   const singlePlatformFallback = profile?.rideApp || profile?.platform || profile?.app || 'None';
@@ -295,7 +316,7 @@ function generatePdfHtml(report, profile) {
   });
   
   const isMultiPlatform = platformsUsed.size > 1 || allPlatforms.length > 1;
-  const showPlatformColumn = isMultiPlatform;
+  const showPlatformColumn = platformsUsed.size > 0;
   const showRemarksColumn = hasRemarks;
 
   const sortedPlatforms = Object.entries(platformMap).map(([plat, data]) => ({
@@ -322,10 +343,10 @@ function generatePdfHtml(report, profile) {
     }
     return entries.map(e => `
       <tr>
-        <td>${formatEntryDay(e.date)}</td>
-        <td>${e.category || 'None'}</td>
-        ${showPlatformColumn ? `<td>${e.platform || 'General'}</td>` : ''}
-        ${showRemarksColumn ? `<td>${e.note || ''}</td>` : ''}
+        <td>${escapeHtml(formatEntryDay(e.date))}</td>
+        <td>${escapeHtml(e.category || 'None')}</td>
+        ${showPlatformColumn ? `<td>${escapeHtml(e.platform || 'General')}</td>` : ''}
+        ${showRemarksColumn ? `<td>${escapeHtml(e.note || '')}</td>` : ''}
         <td class="amount ${type === 'income' ? 'text-income' : 'text-expense'}">
           ${type === 'expense' ? '-' : ''}Rs ${fmt(e.amount)}
         </td>
@@ -542,16 +563,21 @@ function generatePdfHtml(report, profile) {
             </div>
             <div class="cover-row">
               <span class="cover-label">Prepared For</span>
-              <span class="cover-val">${profile?.name || 'Driver'} &bull; ${driverType}</span>
+              <span class="cover-val" style="display:flex;align-items:center;gap:10px;">
+                ${showProfilePhoto && typeof profileImage === 'string' && profileImage.startsWith('data:image/')
+                  ? `<img src="${profileImage}" style="width:28px;height:28px;border-radius:14px;object-fit:cover;" />`
+                  : ''}
+                <span>${escapeHtml(profile?.name || 'Driver')}${showDriverType ? ` &bull; ${escapeHtml(driverType)}` : ''}</span>
+              </span>
             </div>
             <div class="cover-row">
               <span class="cover-label">Status</span>
               <span class="cover-val text-income">GENERATED</span>
             </div>
-            ${isMultiPlatform ? `
+            ${showPlatform && platformHeader && platformHeader !== 'None' ? `
             <div class="cover-row">
               <span class="cover-label">Platforms</span>
-              <span class="cover-val">${platformHeader}</span>
+              <span class="cover-val">${escapeHtml(platformHeader)}</span>
             </div>` : ''}
           </div>
         </div>
@@ -1197,9 +1223,13 @@ function ReportImageSvg({ svgRef, report }) {
 
 export default function ExportScreen({ navigation, route }) {
   const { selectedMonth, selectedYear } = useContext(MonthContext);
+  const { uid, showCloudDialog } = useAuth();
   const { profile, profileImage, reportPreferences } = useProfile();
-  const { addSystemNotification, notificationsEnabled } = useNotifications();
+  const { addSystemNotification, settings: notificationSettings } = useNotifications();
   const [entries, setEntries] = useState([]);
+  const [quota, setQuota] = useState(null);
+  const [quotaLoading, setQuotaLoading] = useState(false);
+  const [quotaError, setQuotaError] = useState('');
   const [month, setMonth] = useState(
     Number.isInteger(route?.params?.month) ? route.params.month : selectedMonth,
   );
@@ -1319,7 +1349,7 @@ export default function ExportScreen({ navigation, route }) {
       AsyncStorage.getItem('rt_entries')
         .then((stored) => {
           if (!active) return;
-          setEntries(stored ? JSON.parse(stored) : []);
+          setEntries(safeParseEntries(stored));
         })
         .catch(() => {
           if (!active) return;
@@ -1337,6 +1367,19 @@ export default function ExportScreen({ navigation, route }) {
       if (loadingTimer.current) clearTimeout(loadingTimer.current);
     };
   }, []));
+
+  useEffect(() => {
+    const sub = DeviceEventEmitter.addListener('CLOUD_DATA_SYNCED', ({ entries: syncedEntries }) => {
+      if (Array.isArray(syncedEntries)) {
+        setEntries(syncedEntries);
+      } else {
+        AsyncStorage.getItem('rt_entries')
+          .then((stored) => setEntries(safeParseEntries(stored)))
+          .catch(() => {});
+      }
+    });
+    return () => sub.remove();
+  }, []);
 
   const report = useMemo(() => buildReport(entries, month, year), [entries, month, year]);
   const hasEntries = report.entryCount > 0;
@@ -1468,14 +1511,161 @@ export default function ExportScreen({ navigation, route }) {
     return nextCache;
   }, [exportCacheKey, hasEntries, month, report, year]);
 
+  const loadQuota = useCallback(async () => {
+    if (!uid) {
+      setQuota(null);
+      setQuotaError('');
+      setQuotaLoading(false);
+      return;
+    }
+    setQuotaLoading(true);
+    setQuotaError('');
+    try {
+      const state = await fetchExportQuota(uid);
+      setQuota(state);
+    } catch {
+      setQuotaError('Connect to the internet to verify your export quota.');
+    } finally {
+      setQuotaLoading(false);
+    }
+  }, [uid]);
+
+  useFocusEffect(useCallback(() => {
+    loadQuota();
+  }, [loadQuota]));
+
+  const formatResetDate = (ms) => {
+    if (!ms) return 'next month';
+    try {
+      return new Date(ms).toLocaleDateString('en', { month: 'short', day: 'numeric', year: 'numeric' });
+    } catch {
+      return 'next month';
+    }
+  };
+
+  const openAuthForExport = useCallback(() => {
+    navigation.navigate('Main', {
+      screen: 'Profile',
+      params: { openCloudAuth: true },
+    });
+  }, [navigation]);
+
+  const showQuotaExceededDialog = useCallback((q) => {
+    const resetLabel = formatResetDate(q?.resetsAtMs);
+    showCloudDialog({
+      tone: 'error',
+      icon: 'slash',
+      title: 'Monthly Export Limit Reached',
+      message: q?.isFirstMonth
+        ? `You've used all ${FIRST_MONTH_EXPORT_LIMIT} free exports included in your first month. Your monthly limit of ${MONTHLY_EXPORT_LIMIT} free exports will reset on ${resetLabel}.`
+        : `You've used all ${MONTHLY_EXPORT_LIMIT} free exports for this month. Unused exports do not roll over — your quota resets on ${resetLabel}.`,
+      details: [
+        { label: 'Used This Month', value: `${q?.limit || MONTHLY_EXPORT_LIMIT} / ${q?.limit || MONTHLY_EXPORT_LIMIT}`, valueColor: C.error },
+        { label: 'Resets On', value: resetLabel },
+      ],
+      confirmLabel: 'Got It',
+    });
+  }, [showCloudDialog]);
+
+  // Pre-flight check BEFORE rendering image/PDF so blocked users fail fast without rendering
+  const precheckExportEligibility = useCallback(async () => {
+    if (!uid) {
+      showCloudDialog({
+        tone: 'info',
+        icon: 'lock',
+        title: 'Sign In to Export',
+        message: 'Exporting PDF and JPG reports requires a free RideXpense account. Sign up to get 10 free exports in your first month (3/month after that).',
+        details: [
+          { label: 'First Month (New Accounts)', value: `${FIRST_MONTH_EXPORT_LIMIT} free exports`, valueColor: C.income },
+          { label: 'Following Months', value: `${MONTHLY_EXPORT_LIMIT} free / month` },
+        ],
+        cancelLabel: 'Cancel',
+        confirmLabel: 'Sign In',
+        onConfirm: openAuthForExport,
+      });
+      return false;
+    }
+
+    try {
+      const latest = await fetchExportQuota(uid);
+      setQuota(latest);
+      setQuotaError('');
+      if (latest.requiresNativeBuild) {
+        showCloudDialog({
+          tone: 'error',
+          icon: 'smartphone',
+          title: 'Native Build Required',
+          message: 'Report export quota verification requires a Development or Play Store build (not Expo Go).',
+          confirmLabel: 'OK',
+        });
+        return false;
+      }
+      if (!latest.serverVerified) {
+        showCloudDialog({
+          tone: 'error',
+          icon: 'wifi-off',
+          title: 'Internet Required',
+          message: 'Internet connection is required to verify your monthly export quota.',
+          confirmLabel: 'OK',
+        });
+        return false;
+      }
+      if (latest.remaining <= 0) {
+        showQuotaExceededDialog(latest);
+        return false;
+      }
+      return true;
+    } catch {
+      showCloudDialog({
+        tone: 'error',
+        icon: 'wifi-off',
+        title: 'Cannot Verify Quota',
+        message: 'Internet connection is required to verify your monthly export quota.',
+        confirmLabel: 'OK',
+      });
+      return false;
+    }
+  }, [openAuthForExport, showCloudDialog, showQuotaExceededDialog, uid]);
+
+  // Authoritatively consume 1 credit on Firestore server right before sharing (after file is ready)
+  const commitExportCredit = useCallback(async () => {
+    try {
+      const nextQuota = await consumeExportQuota(uid);
+      setQuota(nextQuota);
+      setQuotaError('');
+      return true;
+    } catch (err) {
+      if (err?.code === 'EXPORT_QUOTA_EXCEEDED') {
+        const q = err.quota || quota;
+        if (q) setQuota(q);
+        showQuotaExceededDialog(q);
+        return false;
+      }
+
+      showCloudDialog({
+        tone: 'error',
+        icon: 'wifi-off',
+        title: 'Cannot Verify Quota',
+        message: err?.message || 'Internet connection is required to verify your monthly export quota.',
+        confirmLabel: 'OK',
+      });
+      return false;
+    }
+  }, [quota, showCloudDialog, showQuotaExceededDialog, uid]);
+
   const handleShareReport = useCallback(async () => {
     try {
       setIsSharing(true);
-      const result = await ensureReportImage();
+      const eligible = await precheckExportEligibility();
+      if (!eligible) return;
       const canShare = await Sharing.isAvailableAsync();
       if (!canShare) {
         throw new Error('Native sharing is not available on this device');
       }
+      const result = await ensureReportImage();
+      // Only deduct export credit once the report image is ready and shareable
+      const credited = await commitExportCredit();
+      if (!credited) return;
       await Sharing.shareAsync(result.uri, {
         dialogTitle: `Share ${result.fileName}`,
         mimeType: 'image/jpeg',
@@ -1486,18 +1676,23 @@ export default function ExportScreen({ navigation, route }) {
 
       const now = new Date();
 
-      addSystemNotification({
-        id: `export-success-${now.getTime()}`,
-        type: 'system',
-        subtype: 'export-success',
-        title: 'Report Generated Successfully',
-        message: `Your report for ${report.monthLabel} was generated and shared.`,
-        createdAt: now.toISOString(),
-        read: true,
-        status: 'history',
-        ctaLabel: null,
-        metadata: { type: 'export', timestamp: now.toISOString() },
-      }).catch(() => {});
+      if (
+        notificationSettings?.inAppNotificationsEnabled !== false &&
+        notificationSettings?.exportConfirmations !== false
+      ) {
+        addSystemNotification({
+          id: `export-success-${now.getTime()}`,
+          type: 'system',
+          subtype: 'export-success',
+          title: 'Report Generated Successfully',
+          message: `Your report for ${report.monthLabel} was generated and shared.`,
+          createdAt: now.toISOString(),
+          read: true,
+          status: 'history',
+          ctaLabel: null,
+          metadata: { type: 'export', timestamp: now.toISOString() },
+        }).catch(() => {});
+      }
       trackEvent('report_exported', { format: 'jpg' });
     } catch (error) {
       Alert.alert('Share failed', error?.message || 'Unable to share this report right now.');
@@ -1505,12 +1700,14 @@ export default function ExportScreen({ navigation, route }) {
       setRenderReportImage(false);
       setIsSharing(false);
     }
-  }, [ensureReportImage]);
+  }, [ensureReportImage, addHistoryEntry, addSystemNotification, notificationSettings, report.monthLabel, precheckExportEligibility, commitExportCredit]);
 
   const handleExportPdf = useCallback(async () => {
     try {
       setIsSharing(true);
-      const html = generatePdfHtml(report, profile);
+      const eligible = await precheckExportEligibility();
+      if (!eligible) return;
+      const html = generatePdfHtml(report, profile, reportPreferences, profileImage);
       const { uri } = await Print.printToFileAsync({
         html,
         base64: false
@@ -1526,6 +1723,10 @@ export default function ExportScreen({ navigation, route }) {
       }
       new FileSystem.File(uri).copy(file);
 
+      // Only deduct export credit once the PDF file is successfully created
+      const credited = await commitExportCredit();
+      if (!credited) return;
+
       await Sharing.shareAsync(file.uri, {
         dialogTitle: `Share ${fileName}`,
         mimeType: 'application/pdf',
@@ -1535,25 +1736,30 @@ export default function ExportScreen({ navigation, route }) {
       await addHistoryEntry(report.monthLabel, 'PDF', 'Success', file.uri);
 
       const now = new Date();
-      addSystemNotification({
-        id: `export-success-${now.getTime()}`,
-        type: 'system',
-        subtype: 'export-success',
-        title: 'Report Generated Successfully',
-        message: `Your PDF report for ${report.monthLabel} was generated and shared.`,
-        createdAt: now.toISOString(),
-        read: true,
-        status: 'history',
-        ctaLabel: null,
-        metadata: { type: 'export', timestamp: now.toISOString() },
-      }).catch(() => {});
+      if (
+        notificationSettings?.inAppNotificationsEnabled !== false &&
+        notificationSettings?.exportConfirmations !== false
+      ) {
+        addSystemNotification({
+          id: `export-success-${now.getTime()}`,
+          type: 'system',
+          subtype: 'export-success',
+          title: 'Report Generated Successfully',
+          message: `Your PDF report for ${report.monthLabel} was generated and shared.`,
+          createdAt: now.toISOString(),
+          read: true,
+          status: 'history',
+          ctaLabel: null,
+          metadata: { type: 'export', timestamp: now.toISOString() },
+        }).catch(() => {});
+      }
       trackEvent('report_exported', { format: 'pdf' });
     } catch (error) {
       Alert.alert('PDF Export failed', error?.message || 'Unable to generate PDF right now.');
     } finally {
       setIsSharing(false);
     }
-  }, [profile, report, addSystemNotification, addHistoryEntry, month, year]);
+  }, [profile, profileImage, reportPreferences, report, addSystemNotification, addHistoryEntry, notificationSettings, month, year, precheckExportEligibility, commitExportCredit]);
 
   return (
     <SafeAreaView style={s.safeArea}>
@@ -1566,12 +1772,84 @@ export default function ExportScreen({ navigation, route }) {
             <Text style={s.title}>Export Center</Text>
             <Text style={s.subtitle}>Create and share beautiful monthly reports</Text>
           </View>
+          <TouchableOpacity
+            onPress={() => navigation.navigate('ReportPreferences')}
+            style={s.backButton}
+            hitSlop={10}
+            disabled={isSharing}
+          >
+            <Feather name="sliders" size={19} color={C.primary} />
+          </TouchableOpacity>
         </View>
 
         {isLoading ? (
           <LoadingState />
         ) : (
           <Animated.View style={{ opacity: contentOpacity }}>
+            {/* Export Quota / Sign-In Gate Card */}
+            {!uid ? (
+              <TouchableOpacity activeOpacity={0.86} style={s.quotaCardLocked} onPress={openAuthForExport}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                  <View style={s.quotaIconWrap}>
+                    <Feather name="lock" size={18} color={C.primary} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.quotaTitle}>Sign In Required for Exports</Text>
+                    <Text style={s.quotaSub}>
+                      Sign up to get <Text style={{ color: C.income, fontWeight: '700' }}>10 free exports</Text> (PDF + JPG) for your first month only, then 3/month.
+                    </Text>
+                  </View>
+                  <Feather name="chevron-right" size={18} color={C.primary} />
+                </View>
+              </TouchableOpacity>
+            ) : (
+              <View style={s.quotaCard}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                  <View style={[s.quotaBadge, quota?.isFirstMonth ? s.quotaBadgeBonus : s.quotaBadgeStandard]}>
+                    <Text style={[s.quotaBadgeTxt, { color: quota?.isFirstMonth ? C.income : C.primary }]}>
+                      {quota?.isFirstMonth ? 'FIRST MONTH BONUS' : 'MONTHLY QUOTA'}
+                    </Text>
+                  </View>
+                  {quotaError ? (
+                    <TouchableOpacity onPress={loadQuota} hitSlop={8}>
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: C.primary }}>Retry</Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <Text style={s.quotaCount}>
+                      {quotaLoading && !quota
+                        ? 'Checking...'
+                        : `${quota?.remaining ?? FIRST_MONTH_EXPORT_LIMIT} / ${quota?.limit ?? FIRST_MONTH_EXPORT_LIMIT} left`}
+                    </Text>
+                  )}
+                </View>
+
+                {quota && !quotaError ? (
+                  <>
+                    <View style={s.quotaTrack}>
+                      <View
+                        style={[
+                          s.quotaFill,
+                          {
+                            width: `${Math.min(100, Math.max(0, (quota.remaining / (quota.limit || 1)) * 100))}%`,
+                            backgroundColor: quota.remaining === 0 ? C.error : (quota.isFirstMonth ? C.income : C.primary),
+                          },
+                        ]}
+                      />
+                    </View>
+                    <Text style={s.quotaNote}>
+                      {quota.isFirstMonth
+                        ? `10 free PDF + JPG exports for your first month only (no rollover). After ${formatResetDate(quota.firstMonthEndsAtMs)}: 3 free/month.`
+                        : quota.remaining === 0
+                          ? `Monthly limit of 3 free PDF + JPG exports reached. Resets on ${formatResetDate(quota.resetsAtMs)} (no rollover).`
+                          : `3 free PDF + JPG exports per month (no rollover). Resets on ${formatResetDate(quota.resetsAtMs)}.`}
+                    </Text>
+                  </>
+                ) : quotaError ? (
+                  <Text style={[s.quotaNote, { color: C.error }]}>{quotaError}</Text>
+                ) : null}
+              </View>
+            )}
+
             <TouchableOpacity activeOpacity={0.88} style={s.selectorCard} onPress={() => setShowMonthPicker(true)} disabled={isSharing}>
               <View>
                 <Text style={s.selectorLabel}>Reporting Month</Text>
@@ -1680,6 +1958,17 @@ export default function ExportScreen({ navigation, route }) {
                     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
                       <Feather name="clock" size={18} color={C.primary} />
                       <Text style={s.secondaryButtonText}>Report History</Text>
+                    </View>
+                  </TouchableHighlight>
+
+                  <TouchableHighlight
+                    underlayColor="rgba(255,255,255,0.15)"
+                    style={s.secondaryButton}
+                    onPress={() => navigation.navigate('ReportPreferences')}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                      <Feather name="sliders" size={18} color={C.primary} />
+                      <Text style={s.secondaryButtonText}>Report Preferences</Text>
                     </View>
                   </TouchableHighlight>
                 </View>
@@ -2249,4 +2538,76 @@ const s = StyleSheet.create({
   typeCardSelected: { borderColor: C.primary, backgroundColor: 'rgba(192,193,255,0.08)' },
   typeCardTitle: { marginTop: 12, fontSize: 16, fontWeight: '800', color: C.textPrimary },
   typeCardSub: { marginTop: 4, fontSize: 12, color: C.textMuted },
+  quotaCardLocked: {
+    borderRadius: 20,
+    padding: 16,
+    marginBottom: 14,
+    backgroundColor: 'rgba(192, 193, 255, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(192, 193, 255, 0.28)',
+  },
+  quotaIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 14,
+    backgroundColor: 'rgba(192, 193, 255, 0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quotaCard: {
+    borderRadius: 20,
+    padding: 15,
+    marginBottom: 14,
+    backgroundColor: C.surface,
+    borderWidth: 1,
+    borderColor: C.border,
+  },
+  quotaTitle: {
+    fontSize: 14.5,
+    fontWeight: '800',
+    color: C.textPrimary,
+    marginBottom: 3,
+  },
+  quotaSub: {
+    fontSize: 12,
+    color: C.textMuted,
+    lineHeight: 17,
+  },
+  quotaBadge: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  quotaBadgeBonus: {
+    backgroundColor: 'rgba(74, 222, 128, 0.14)',
+  },
+  quotaBadgeStandard: {
+    backgroundColor: 'rgba(192, 193, 255, 0.14)',
+  },
+  quotaBadgeTxt: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.7,
+  },
+  quotaCount: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: C.textPrimary,
+  },
+  quotaTrack: {
+    height: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    overflow: 'hidden',
+    marginBottom: 8,
+  },
+  quotaFill: {
+    height: '100%',
+    borderRadius: 999,
+  },
+  quotaNote: {
+    fontSize: 11.5,
+    color: C.textDim,
+    lineHeight: 16,
+  },
 });

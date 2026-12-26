@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Modal,
+  BackHandler,
   View,
   Text,
   TouchableOpacity,
@@ -9,641 +9,521 @@ import {
   Dimensions,
   Easing,
 } from 'react-native';
-import { Feather, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import Svg, { Path, Polygon } from 'react-native-svg';
+import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTutorial } from '../context/TutorialContext';
 
-const { width: W } = Dimensions.get('window');
+const { width: W, height: H } = Dimensions.get('window');
 
 const C = {
-  bg: '#111319',
+  primary: '#c0c1ff',
+  tertiary: '#4de082',
   surface: '#1e1f26',
   surfaceHigh: '#282a30',
-  primary: '#c0c1ff',
-  secondary: '#a4c9ff',
-  tertiary: '#4de082',
-  amber: '#fbbf24',
-  error: '#ffb4ab',
   textPrimary: '#e2e2eb',
   textMuted: '#c7c4d7',
   textDim: '#908fa0',
 };
 
-// Bottom tab order in MainTabs: 0=Dashboard, 1=History, 2=Add (+), 3=Reports, 4=Profile
-// targetArea: 'tab' (0..4) or 'top-menu' (top-left menu drawer for Export Center)
-const SLIDES = [
-  {
-    key: 'dashboard',
-    title: 'Your Daily Profit Hub',
-    screenBadge: 'Dashboard',
-    description:
-      'See today’s earnings, monthly income, expenses, net savings, and your expense breakdown chart at a glance. Use the month pill to switch months anytime.',
-    tip: 'Swipe the breakdown donut chart left or right to switch between Expenses and Income.',
-    icon: 'view-dashboard-outline',
-    accent: C.primary,
-    targetArea: 'tab',
-    tabIndex: 0,
-    highlights: ['Today’s Income', 'Net Savings', 'Breakdown Chart'],
-  },
-  {
-    key: 'add',
-    title: 'Log Rides & Fuel in Seconds',
-    screenBadge: 'Quick Add (+)',
-    description:
-      'Tap the center + button anytime to record ride earnings or expenses like Fuel, Maintenance, Food, Car Wash, or Puncture.',
-    tip: 'Categories automatically adapt based on whether you drive a Car or ride a Bike.',
-    icon: 'plus-circle-outline',
-    accent: C.tertiary,
-    targetArea: 'tab',
-    tabIndex: 2,
-    highlights: ['Income & Expense', 'Smart Categories', 'Date & Notes'],
-  },
-  {
-    key: 'history',
-    title: 'Review & Edit Any Entry',
-    screenBadge: 'History',
-    description:
-      'View every logged entry organized by month. Made a typo? Tap any entry card or its edit icon to update the amount, category, date, or note.',
-    tip: 'Edits update your totals, charts, and cloud backup automatically.',
-    icon: 'history',
-    accent: C.secondary,
-    targetArea: 'tab',
-    tabIndex: 1,
-    highlights: ['Monthly List', 'Tap to Edit', 'Instant Delete'],
-  },
-  {
-    key: 'reports',
-    title: 'Track Trends Over Time',
-    screenBadge: 'Analytics & Reports',
-    description:
-      'Compare your income vs. expenses across 3M, 6M, and 12M timeframes to spot your most profitable months and control fuel costs.',
-    tip: 'Tap any month summary to jump straight into its detailed entries.',
-    icon: 'chart-line',
-    accent: C.amber,
-    targetArea: 'tab',
-    tabIndex: 3,
-    highlights: ['3M / 6M / 12M', 'Cash Flow Chart', 'Revenue vs Cost'],
-  },
-  {
-    key: 'export',
-    title: 'Share PDF & JPG Reports',
-    screenBadge: 'Menu → Export Center',
-    description:
-      'Open the top-left menu anytime to access the Export Center and Notification Center. Generate clean monthly PDF statements or shareable JPG summaries in one tap.',
-    tip: 'Customize whether your photo, vehicle, and ride platforms appear on exports.',
-    icon: 'file-export-outline',
-    accent: C.primary,
-    targetArea: 'top-menu',
-    tabIndex: -1,
-    highlights: ['PDF Statement', 'JPG Infographic', 'One-Tap Share'],
-  },
-  {
-    key: 'profile',
-    title: 'Cloud Backup & Profile',
-    screenBadge: 'Settings',
-    description:
-      'Sign in with Google or Email in Settings to back up your rides to the cloud—so you never lose data if you switch or reset your phone. You can also update your Vehicle, Platforms, and Avatar here.',
-    tip: 'RideXpense works 100% offline on the road and syncs automatically when online.',
-    icon: 'cloud-check-outline',
-    accent: C.tertiary,
-    targetArea: 'tab',
-    tabIndex: 4,
-    highlights: ['Cloud Backup', 'Car / Bike Switch', 'Custom Avatars'],
-  },
-];
+const ARROW_H = 62;
 
-const TAB_LABELS = [
-  { label: 'Dashboard', icon: 'view-dashboard-outline' },
-  { label: 'History', icon: 'history' },
-  { label: 'Add', icon: 'plus' },
-  { label: 'Reports', icon: 'chart-bar' },
-  { label: 'Settings', icon: 'account-outline' },
-];
+/**
+ * Full-width curved / twisted SVG arrow connecting the tooltip card to the
+ * exact horizontal center of the highlighted box with a tangent-aligned
+ * solid arrowhead polygon.
+ */
+function TwistedArrow({ containerW, targetCenterX, pointingUp, twistRight }) {
+  const safeW = Math.max(120, containerW || W);
+  const sx = safeW * 0.5 + (twistRight ? 26 : -26);
+  const sy = pointingUp ? ARROW_H - 4 : 4;
+  const ex = Math.max(28, Math.min(safeW - 28, targetCenterX));
+  const ey = pointingUp ? 4 : ARROW_H - 4;
 
-export default function AppTutorialModal({ visible, onComplete }) {
-  const insets = useSafeAreaInsets();
-  const [index, setIndex] = useState(0);
-  const [navInnerW, setNavInnerW] = useState(W - 34);
+  const c1x = sx + (twistRight ? -38 : 38);
+  const c1y = pointingUp ? 42 : 20;
+  const c2x = ex + (twistRight ? 22 : -22);
+  const c2y = pointingUp ? 26 : 36;
 
-  const cardOpacity = useRef(new Animated.Value(0)).current;
-  const cardSlide = useRef(new Animated.Value(20)).current;
-  const iconScale = useRef(new Animated.Value(0.85)).current;
-  const progressAnim = useRef(new Animated.Value(1 / SLIDES.length)).current;
-  const spotlightX = useRef(new Animated.Value(0)).current;
-  const pulseAnim = useRef(new Animated.Value(1)).current;
+  // Tangent vector at end point t=1 points from control point 2 -> end point
+  const dx = ex - c2x;
+  const dy = ey - c2y;
+  const len = Math.sqrt(dx * dx + dy * dy) || 1;
+  const ux = dx / len;
+  const uy = dy / len;
+  const px = -uy;
+  const py = ux;
 
-  const slide = SLIDES[index];
-  const total = SLIDES.length;
-  const tabSlotW = navInnerW / 5;
+  // Stop shaft cleanly inside the arrowhead base
+  const shaftEndX = ex - ux * 8;
+  const shaftEndY = ey - uy * 8;
 
-  useEffect(() => {
-    if (!visible) {
-      setIndex(0);
-      return;
-    }
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseAnim, {
-          toValue: 1.08,
-          duration: 850,
-          easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulseAnim, {
-          toValue: 1,
-          duration: 850,
-          easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true,
-        }),
-      ])
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [visible, pulseAnim]);
+  // Solid arrowhead triangle aligned exactly with curve tangent
+  const baseX = ex - ux * 12;
+  const baseY = ey - uy * 12;
+  const leftX = baseX + px * 6;
+  const leftY = baseY + py * 6;
+  const rightX = baseX - px * 6;
+  const rightY = baseY - py * 6;
 
-  useEffect(() => {
-    if (!visible) return;
-
-    cardOpacity.setValue(0);
-    cardSlide.setValue(18);
-    iconScale.setValue(0.82);
-
-    Animated.parallel([
-      Animated.timing(cardOpacity, {
-        toValue: 1,
-        duration: 260,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(cardSlide, {
-        toValue: 0,
-        duration: 280,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.spring(iconScale, {
-        toValue: 1,
-        friction: 6,
-        tension: 70,
-        useNativeDriver: true,
-      }),
-      Animated.timing(progressAnim, {
-        toValue: (index + 1) / total,
-        duration: 280,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: false,
-      }),
-    ]).start();
-
-    if (slide.targetArea === 'tab' && slide.tabIndex >= 0) {
-      Animated.spring(spotlightX, {
-        toValue: slide.tabIndex * tabSlotW,
-        friction: 7,
-        tension: 65,
-        useNativeDriver: true,
-      }).start();
-    }
-  }, [visible, index, slide.targetArea, slide.tabIndex, tabSlotW, cardOpacity, cardSlide, iconScale, progressAnim, spotlightX, total]);
-
-  const handleNext = () => {
-    if (index < total - 1) {
-      setIndex(index + 1);
-    } else {
-      onComplete?.();
-    }
-  };
-
-  const handleBack = () => {
-    if (index > 0) setIndex(index - 1);
-  };
-
-  if (!visible) return null;
+  const pathD = `M ${sx} ${sy} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${shaftEndX} ${shaftEndY}`;
+  const polyPoints = `${ex},${ey} ${leftX},${leftY} ${rightX},${rightY}`;
 
   return (
-    <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={onComplete}>
-      <View style={[s.overlay, { paddingTop: insets.top + 10, paddingBottom: Math.max(insets.bottom, 12) }]}>
-        {/* Top Bar: Step Counter + Skip */}
-        <View style={s.topBar}>
-          <View style={s.stepPill}>
-            <Text style={s.stepPillTxt}>
-              {index + 1} / {total}
-            </Text>
-          </View>
+    <Svg width={safeW} height={ARROW_H} viewBox={`0 0 ${safeW} ${ARROW_H}`}>
+      <Path
+        d={pathD}
+        stroke={C.primary}
+        strokeWidth={2.8}
+        strokeLinecap="round"
+        fill="none"
+      />
+      <Polygon points={polyPoints} fill={C.primary} />
+    </Svg>
+  );
+}
 
-          {slide.targetArea === 'top-menu' ? (
-            <Animated.View style={[s.topMenuSpotlight, { transform: [{ scale: pulseAnim }] }]}>
-              <Feather name="menu" size={18} color={C.primary} />
-              <Text style={s.topMenuSpotlightTxt}>Top-left Menu</Text>
-            </Animated.View>
-          ) : (
-            <Text style={s.topGuideLabel}>Quick App Guide</Text>
-          )}
+export default function AppTutorialModal({ currentRoute, onOpenAddTab, onBackToDashboard }) {
+  const insets = useSafeAreaInsets();
+  const {
+    active,
+    stepIndex,
+    currentStep,
+    totalSteps,
+    targetVersion,
+    nextStep,
+    prevStep,
+    finishTutorial,
+    getTargetRect,
+  } = useTutorial();
 
-          <TouchableOpacity onPress={onComplete} hitSlop={10} style={s.skipBtn}>
-            <Text style={s.skipTxt}>Skip</Text>
-          </TouchableOpacity>
-        </View>
+  const overlayRef = useRef(null);
+  const [overlaySize, setOverlaySize] = useState({ width: W, height: H });
+  const [rect, setRect] = useState(null);
+  const [showFallback, setShowFallback] = useState(false);
+  const fadeAnim = useRef(new Animated.Value(0)).current;
 
-        {/* Smooth Progress Bar */}
-        <View style={s.progressTrack}>
-          <Animated.View
+  const isVisible = Boolean(active && currentStep && currentStep.screen === currentRoute);
+
+  useEffect(() => {
+    if (!active) {
+      fadeAnim.setValue(0);
+      return;
+    }
+    Animated.timing(fadeAnim, {
+      toValue: 1,
+      duration: 280,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+  }, [active, fadeAnim]);
+
+  useEffect(() => {
+    if (!isVisible) {
+      setRect(null);
+      setShowFallback(false);
+      return;
+    }
+
+    let cancelled = false;
+    let pollTimer = null;
+    let settleTimer = null;
+
+    setRect(null);
+    setShowFallback(false);
+
+    const fallbackTimer = setTimeout(() => {
+      if (!cancelled) {
+        setShowFallback(true);
+      }
+    }, 350);
+
+    const readRect = async () => {
+      const ow = overlaySize.width || W;
+      const oh = overlaySize.height || H;
+
+      // Exact computed position for the centered 60x60 '+' button on CustomTabBar (height: 80 + insets.bottom)
+      if (currentStep.id === 'add_button') {
+        const size = 60;
+        return { x: (ow - size) / 2, y: oh - insets.bottom - 70, width: size, height: size };
+      }
+
+      const [measured, overlayOrigin] = await Promise.all([
+        getTargetRect(currentStep.id),
+        new Promise((resolve) => {
+          const node = overlayRef.current;
+          if (!node || typeof node.measureInWindow !== 'function') {
+            resolve({ x: 0, y: 0 });
+            return;
+          }
+          node.measureInWindow((ox, oy) => {
+            resolve({ x: ox || 0, y: oy || 0 });
+          });
+        }),
+      ]);
+
+      if (!measured) return null;
+      return {
+        x: measured.x - overlayOrigin.x,
+        y: measured.y - overlayOrigin.y,
+        width: measured.width,
+        height: measured.height,
+      };
+    };
+
+    const runMeasure = async (attempt = 0) => {
+      if (cancelled) return;
+      const result = await readRect();
+      if (cancelled) return;
+
+      if (result) {
+        clearTimeout(fallbackTimer);
+        setShowFallback(false);
+        setRect(result);
+        // One final settle re-measurement to catch post-scroll / post-transition coordinates
+        if (currentStep.id !== 'add_button') {
+          settleTimer = setTimeout(async () => {
+            if (cancelled) return;
+            const settled = await readRect();
+            if (!cancelled && settled) {
+              setRect(settled);
+            }
+          }, 160);
+        }
+        return;
+      }
+
+      if (attempt < 30) {
+        pollTimer = setTimeout(() => {
+          runMeasure(attempt + 1);
+        }, 80);
+      }
+    };
+
+    runMeasure(0);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(fallbackTimer);
+      if (pollTimer) clearTimeout(pollTimer);
+      if (settleTimer) clearTimeout(settleTimer);
+    };
+  }, [isVisible, currentStep, targetVersion, getTargetRect, insets.bottom, overlaySize]);
+
+  useEffect(() => {
+    if (!isVisible) return undefined;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (stepIndex === 0) {
+        finishTutorial();
+      } else if (currentStep?.id === 'add_toggle' && typeof onBackToDashboard === 'function') {
+        prevStep();
+        onBackToDashboard();
+      } else {
+        prevStep();
+      }
+      return true;
+    });
+    return () => sub.remove();
+  }, [isVisible, stepIndex, currentStep?.id, finishTutorial, prevStep, onBackToDashboard]);
+
+  if (!isVisible) return null;
+
+  const ow = overlaySize.width || W;
+  const oh = overlaySize.height || H;
+  const pad = currentStep.pad ?? 0;
+
+  const rx = rect ? Math.max(0, rect.x - pad) : ow / 2 - 40;
+  const ry = rect ? Math.max(0, rect.y - pad) : oh / 2 - 40;
+  const rw = rect ? Math.min(ow - rx, rect.width + pad * 2) : 80;
+  const rh = rect ? Math.min(oh - ry, rect.height + pad * 2) : 80;
+  const radius = currentStep.radius ?? 20;
+
+  const targetCenterX = rx + rw / 2;
+  const twistRight = currentStep.arrowCurve === 'right';
+
+  const spaceBelow = oh - insets.bottom - (ry + rh);
+  const spaceAbove = ry - (insets.top + 48);
+  const placeBelow = spaceBelow >= 140 || spaceBelow >= spaceAbove;
+
+  const tooltipPositionStyle = !rect
+    ? { top: oh * 0.42 }
+    : placeBelow
+      ? { top: Math.max(insets.top + 52, Math.min(oh - insets.bottom - 136, ry + rh + 2)) }
+      : { bottom: Math.max(insets.bottom + 16, Math.min(oh - insets.top - 136, oh - ry + 2)) };
+
+  const handleNextPress = () => {
+    if (currentStep.interactiveTarget && typeof onOpenAddTab === 'function') {
+      onOpenAddTab();
+      nextStep();
+      return;
+    }
+    nextStep();
+  };
+
+  const handlePrevPress = () => {
+    if (currentStep?.id === 'add_toggle' && typeof onBackToDashboard === 'function') {
+      prevStep();
+      onBackToDashboard();
+      return;
+    }
+    prevStep();
+  };
+
+  return (
+    <Animated.View
+      ref={overlayRef}
+      collapsable={false}
+      onLayout={(e) => {
+        const { width, height } = e.nativeEvent.layout;
+        if (
+          width > 0 &&
+          height > 0 &&
+          (Math.abs(width - overlaySize.width) > 1 || Math.abs(height - overlaySize.height) > 1)
+        ) {
+          setOverlaySize({ width, height });
+        }
+      }}
+      style={[s.root, { opacity: fadeAnim }]}
+      pointerEvents="box-none"
+    >
+      {/* Scrim around the exact live UI element (full scrim while measuring) */}
+      {rect ? (
+        <>
+          <View style={[s.scrim, { top: 0, left: 0, right: 0, height: ry }]} />
+          <View style={[s.scrim, { top: ry, left: 0, width: rx, height: rh }]} />
+          <View style={[s.scrim, { top: ry, left: rx + rw, right: 0, height: rh }]} />
+          <View style={[s.scrim, { top: ry + rh, left: 0, right: 0, bottom: 0 }]} />
+        </>
+      ) : (
+        <View style={[StyleSheet.absoluteFill, s.scrim]} />
+      )}
+
+      {/* Highlight rectangle tightly aligned with the real UI element */}
+      {rect ? (
+        currentStep.interactiveTarget ? (
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={handleNextPress}
             style={[
-              s.progressFill,
+              s.highlightRect,
               {
-                backgroundColor: slide.accent,
-                width: progressAnim.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: ['0%', '100%'],
-                }),
+                top: ry,
+                left: rx,
+                width: rw,
+                height: rh,
+                borderRadius: radius,
+                borderColor: C.tertiary,
               },
             ]}
           />
-        </View>
-
-        {/* Main Walkthrough Card */}
-        <View style={s.centerArea}>
-          <Animated.View
+        ) : (
+          <View
+            pointerEvents="none"
             style={[
-              s.card,
+              s.highlightRect,
               {
-                opacity: cardOpacity,
-                transform: [{ translateY: cardSlide }],
+                top: ry,
+                left: rx,
+                width: rw,
+                height: rh,
+                borderRadius: radius,
               },
             ]}
-          >
-            {/* Header Badge & Icon */}
-            <View style={s.cardTop}>
-              <Animated.View
-                style={[
-                  s.iconBox,
-                  {
-                    backgroundColor: `${slide.accent}1F`,
-                    borderColor: `${slide.accent}55`,
-                    transform: [{ scale: iconScale }],
-                  },
-                ]}
+          />
+        )
+      ) : null}
+
+      {/* Top compact bar: step counter + Skip */}
+      <View style={[s.topBar, { top: insets.top + 8 }]}>
+        <View style={s.counterPill}>
+          <Text style={s.counterTxt}>
+            {stepIndex + 1} / {totalSteps}
+          </Text>
+        </View>
+        <TouchableOpacity onPress={finishTutorial} style={s.skipPill} hitSlop={10}>
+          <Text style={s.skipTxt}>Skip</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Twisted SVG Arrow + Compact Half-Line Tooltip + Arrow Navigation */}
+      {rect || showFallback ? (
+        <View
+          style={[s.tooltipContainer, tooltipPositionStyle]}
+          pointerEvents="box-none"
+        >
+          {rect && placeBelow ? (
+            <TwistedArrow
+              containerW={ow}
+              targetCenterX={targetCenterX}
+              pointingUp={true}
+              twistRight={twistRight}
+            />
+          ) : null}
+
+          <View style={s.tooltipCard}>
+            <Text style={s.tooltipText}>{currentStep.text}</Text>
+
+            <View style={s.navRow}>
+              <TouchableOpacity
+                style={[s.arrowBtn, stepIndex === 0 && s.arrowBtnDisabled]}
+                onPress={handlePrevPress}
+                disabled={stepIndex === 0}
+                activeOpacity={0.8}
               >
-                <MaterialCommunityIcons name={slide.icon} size={32} color={slide.accent} />
-              </Animated.View>
-
-              <View style={[s.screenTag, { borderColor: `${slide.accent}50`, backgroundColor: `${slide.accent}15` }]}>
-                <Text style={[s.screenTagTxt, { color: slide.accent }]}>{slide.screenBadge}</Text>
-              </View>
-            </View>
-
-            <Text style={s.title}>{slide.title}</Text>
-            <Text style={s.desc}>{slide.description}</Text>
-
-            {/* Feature Highlight Boxes */}
-            <View style={s.highlightRow}>
-              {slide.highlights.map((item) => (
-                <View key={item} style={s.highlightBox}>
-                  <Ionicons name="checkmark-circle" size={14} color={slide.accent} />
-                  <Text style={s.highlightTxt}>{item}</Text>
-                </View>
-              ))}
-            </View>
-
-            {/* Pro Tip Box */}
-            <View style={s.tipBox}>
-              <Feather name="zap" size={14} color={C.amber} style={{ marginTop: 2 }} />
-              <Text style={s.tipTxt}>{slide.tip}</Text>
-            </View>
-
-            {/* Controls */}
-            <View style={s.btnRow}>
-              {index > 0 ? (
-                <TouchableOpacity style={s.backBtn} onPress={handleBack} activeOpacity={0.8}>
-                  <Feather name="arrow-left" size={16} color={C.textMuted} />
-                  <Text style={s.backBtnTxt}>Back</Text>
-                </TouchableOpacity>
-              ) : (
-                <View style={s.dotsInline}>
-                  {SLIDES.map((sl, i) => (
-                    <View
-                      key={sl.key}
-                      style={[
-                        s.dot,
-                        i === index && [s.dotActive, { backgroundColor: slide.accent }],
-                      ]}
-                    />
-                  ))}
-                </View>
-              )}
+                <Ionicons
+                  name="arrow-back"
+                  size={17}
+                  color={stepIndex === 0 ? C.textDim : C.textPrimary}
+                />
+              </TouchableOpacity>
 
               <TouchableOpacity
-                style={[s.nextBtn, { backgroundColor: slide.accent }]}
-                onPress={handleNext}
+                style={s.nextArrowBtn}
+                onPress={handleNextPress}
                 activeOpacity={0.85}
               >
-                <Text style={s.nextBtnTxt}>
-                  {index === total - 1 ? 'Start Using App' : 'Next'}
+                <Text style={s.nextArrowTxt}>
+                  {currentStep.interactiveTarget
+                    ? 'Open +'
+                    : stepIndex === totalSteps - 1
+                      ? 'Done'
+                      : 'Next'}
                 </Text>
-                <Feather
-                  name={index === total - 1 ? 'check' : 'arrow-right'}
-                  size={17}
+                <Ionicons
+                  name={stepIndex === totalSteps - 1 ? 'checkmark' : 'arrow-forward'}
+                  size={16}
                   color="#0d0096"
                 />
               </TouchableOpacity>
             </View>
-          </Animated.View>
-        </View>
-
-        {/* Animated Bottom Navigation Spotlight Box */}
-        <View style={s.navGuideWrap}>
-          <Text style={s.navGuideCaption}>
-            {slide.targetArea === 'tab'
-              ? `Find "${slide.screenBadge}" on the bottom bar:`
-              : 'Tap the ☰ menu icon at the top-left of Dashboard'}
-          </Text>
-          <View
-            style={s.navBarMock}
-            onLayout={(e) => {
-              const measured = e.nativeEvent.layout.width - 2;
-              if (measured > 0) setNavInnerW(measured);
-            }}
-          >
-            {slide.targetArea === 'tab' ? (
-              <Animated.View
-                style={[
-                  s.spotlightBox,
-                  {
-                    width: Math.max(0, tabSlotW - 4),
-                    borderColor: slide.accent,
-                    backgroundColor: `${slide.accent}22`,
-                    transform: [{ translateX: spotlightX }, { scale: pulseAnim }],
-                  },
-                ]}
-              />
-            ) : null}
-
-            {TAB_LABELS.map((tab, i) => {
-              const isTarget = slide.targetArea === 'tab' && slide.tabIndex === i;
-              return (
-                <View key={tab.label} style={s.navSlot}>
-                  <MaterialCommunityIcons
-                    name={tab.icon}
-                    size={i === 2 ? 22 : 19}
-                    color={isTarget ? slide.accent : C.textDim}
-                  />
-                  <Text
-                    style={[
-                      s.navSlotTxt,
-                      isTarget && { color: C.textPrimary, fontWeight: '700' },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {tab.label}
-                  </Text>
-                </View>
-              );
-            })}
           </View>
+
+          {rect && !placeBelow ? (
+            <TwistedArrow
+              containerW={ow}
+              targetCenterX={targetCenterX}
+              pointingUp={false}
+              twistRight={twistRight}
+            />
+          ) : null}
         </View>
-      </View>
-    </Modal>
+      ) : null}
+    </Animated.View>
   );
 }
 
 const s = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(11, 13, 20, 0.90)',
-    paddingHorizontal: 16,
-    justifyContent: 'space-between',
+  root: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 9999,
+    elevation: 9999,
+  },
+  scrim: {
+    position: 'absolute',
+    zIndex: 1,
+    backgroundColor: 'rgba(8, 10, 16, 0.78)',
+  },
+  highlightRect: {
+    position: 'absolute',
+    zIndex: 10,
+    borderWidth: 2,
+    borderColor: C.primary,
+    backgroundColor: 'transparent',
   },
   topBar: {
+    position: 'absolute',
+    zIndex: 30,
+    elevation: 30,
+    left: 16,
+    right: 16,
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 12,
+    alignItems: 'center',
   },
-  stepPill: {
-    backgroundColor: C.surfaceHigh,
+  counterPill: {
+    backgroundColor: 'rgba(30, 31, 38, 0.92)',
     paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingVertical: 5,
     borderRadius: 999,
     borderWidth: 1,
     borderColor: '#3a3c46',
   },
-  stepPillTxt: {
+  counterTxt: {
     color: C.primary,
     fontSize: 12,
     fontWeight: '800',
-    letterSpacing: 0.4,
   },
-  topGuideLabel: {
-    color: C.textMuted,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  topMenuSpotlight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(192, 193, 255, 0.16)',
-    borderWidth: 1.5,
-    borderColor: C.primary,
+  skipPill: {
+    backgroundColor: 'rgba(30, 31, 38, 0.85)',
     paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingVertical: 5,
     borderRadius: 999,
-  },
-  topMenuSpotlightTxt: {
-    color: C.primary,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  skipBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: '#3a3c46',
   },
   skipTxt: {
-    color: C.textDim,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  progressTrack: {
-    height: 4,
-    backgroundColor: C.surfaceHigh,
-    borderRadius: 999,
-    overflow: 'hidden',
-    marginBottom: 14,
-  },
-  progressFill: {
-    height: '100%',
-    borderRadius: 999,
-  },
-  centerArea: {
-    flex: 1,
-    justifyContent: 'center',
-  },
-  card: {
-    backgroundColor: C.surface,
-    borderRadius: 24,
-    padding: 22,
-    borderWidth: 1,
-    borderColor: C.surfaceHigh,
-  },
-  cardTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 16,
-  },
-  iconBox: {
-    width: 60,
-    height: 60,
-    borderRadius: 18,
-    borderWidth: 1.5,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  screenTag: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  screenTagTxt: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  title: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: C.textPrimary,
-    marginBottom: 8,
-  },
-  desc: {
-    fontSize: 14,
     color: C.textMuted,
-    lineHeight: 21,
-    marginBottom: 16,
-  },
-  highlightRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 14,
-  },
-  highlightBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: C.bg,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: C.surfaceHigh,
-  },
-  highlightTxt: {
-    color: C.textPrimary,
     fontSize: 12,
     fontWeight: '600',
   },
-  tipBox: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-    backgroundColor: 'rgba(251, 191, 36, 0.08)',
+  tooltipContainer: {
+    position: 'absolute',
+    zIndex: 30,
+    elevation: 30,
+    left: 0,
+    right: 0,
+  },
+  tooltipCard: {
+    marginHorizontal: 20,
+    backgroundColor: '#1a1c24',
+    borderRadius: 16,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
     borderWidth: 1,
-    borderColor: 'rgba(251, 191, 36, 0.22)',
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 20,
-  },
-  tipTxt: {
-    flex: 1,
-    color: C.textMuted,
-    fontSize: 12,
-    lineHeight: 18,
-  },
-  btnRow: {
+    borderColor: 'rgba(192, 193, 255, 0.35)',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
+    zIndex: 30,
+    elevation: 30,
   },
-  backBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 13,
-    paddingHorizontal: 16,
-    borderRadius: 14,
-    backgroundColor: C.surfaceHigh,
-  },
-  backBtnTxt: {
-    color: C.textMuted,
+  tooltipText: {
+    flex: 1,
+    color: C.textPrimary,
     fontSize: 14,
     fontWeight: '600',
+    lineHeight: 20,
   },
-  dotsInline: {
+  navRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingLeft: 4,
-  },
-  dot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: C.surfaceHigh,
-  },
-  dotActive: {
-    width: 18,
-  },
-  nextBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
     gap: 8,
-    paddingVertical: 14,
-    borderRadius: 14,
+    flexShrink: 0,
   },
-  nextBtnTxt: {
-    color: '#0d0096',
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  navGuideWrap: {
-    marginTop: 12,
-  },
-  navGuideCaption: {
-    color: C.textDim,
-    fontSize: 11,
-    textAlign: 'center',
-    marginBottom: 8,
-    fontWeight: '600',
-  },
-  navBarMock: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: C.surface,
-    borderRadius: 20,
-    paddingVertical: 10,
-    borderWidth: 1,
-    borderColor: C.surfaceHigh,
-    position: 'relative',
-  },
-  spotlightBox: {
-    position: 'absolute',
-    left: 2,
-    top: 4,
-    bottom: 4,
-    borderRadius: 14,
-    borderWidth: 1.5,
-  },
-  navSlot: {
-    flex: 1,
+  arrowBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: C.surfaceHigh,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 3,
   },
-  navSlotTxt: {
-    fontSize: 10,
-    color: C.textDim,
-    fontWeight: '500',
+  arrowBtnDisabled: {
+    opacity: 0.4,
+  },
+  nextArrowBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: C.primary,
+    paddingHorizontal: 12,
+    height: 34,
+    borderRadius: 10,
+  },
+  nextArrowTxt: {
+    color: '#0d0096',
+    fontSize: 13,
+    fontWeight: '800',
   },
 });

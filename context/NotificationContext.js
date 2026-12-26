@@ -1,7 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Platform } from 'react-native';
+import { AppState, DeviceEventEmitter, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
+import { useAuth } from './AuthContext';
+import { useProfile } from './ProfileContext';
+import { syncSettingsUpsert } from '../services/cloudSync';
 import {
   buildSystemNotification,
   createDefaultNotificationRuntime,
@@ -73,6 +76,8 @@ function parseStoredSettings(value) {
 }
 
 export function NotificationProvider({ children }) {
+  const { user } = useAuth();
+  const { profile } = useProfile();
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [osPermission, setOsPermission] = useState('unknown');
   const [notifications, setNotifications] = useState([]);
@@ -86,6 +91,18 @@ export function NotificationProvider({ children }) {
   const runtimeRef = useRef(createDefaultNotificationRuntime());
   const settingsRef = useRef(DEFAULT_SETTINGS);
   const idleTimerRef = useRef(null);
+  const firstSeenAtRef = useRef(null);
+  const uidRef = useRef(user?.uid || null);
+  const osPermissionRef = useRef(osPermission);
+  const isSignedInRef = useRef(Boolean(user));
+  const profileNameRef = useRef(profile?.name || '');
+  const vehicleRef = useRef(profile?.vehicle || 'car');
+
+  uidRef.current = user?.uid || null;
+  osPermissionRef.current = osPermission;
+  isSignedInRef.current = Boolean(user);
+  profileNameRef.current = profile?.name || '';
+  vehicleRef.current = profile?.vehicle || 'car';
 
   const persistSettings = useCallback(async (newSettings) => {
     await AsyncStorage.setItem(
@@ -118,15 +135,35 @@ export function NotificationProvider({ children }) {
     const reason = options.reason || 'manual';
     const now = options.now || new Date();
 
+    const entries = Array.isArray(entriesOverride)
+      ? entriesOverride
+      : parseStoredArray(await AsyncStorage.getItem('rt_entries'));
+
+    // Ensure firstSeenAt exists for the 14-day Cloud Backup reminder clock
+    if (!firstSeenAtRef.current) {
+      const storedFirstSeen = await AsyncStorage.getItem(NOTIFICATION_STORAGE_KEYS.firstSeenAt).catch(() => null);
+      if (storedFirstSeen) {
+        firstSeenAtRef.current = storedFirstSeen;
+      } else {
+        firstSeenAtRef.current = now.toISOString();
+        AsyncStorage.setItem(NOTIFICATION_STORAGE_KEYS.firstSeenAt, firstSeenAtRef.current).catch(() => {});
+      }
+    }
+
+    const cloudOptions = {
+      isSignedIn: isSignedInRef.current,
+      profileName: profileNameRef.current,
+      vehicle: vehicleRef.current,
+      firstSeenAt: firstSeenAtRef.current,
+    };
+
     if (reason === 'data-change') {
-      const nextRuntime = markRuntimeForDataChange(runtimeRef.current, now);
+      let nextRuntime = markRuntimeForDataChange(runtimeRef.current, now);
+      nextRuntime = await syncPushNotificationSchedules(entries, settingsRef.current, nextRuntime, cloudOptions);
       commitRuntime(nextRuntime);
       return;
     }
 
-    const entries = Array.isArray(entriesOverride)
-      ? entriesOverride
-      : parseStoredArray(await AsyncStorage.getItem('rt_entries'));
     const includeInsights = shouldEvaluateInsights({
       runtime: runtimeRef.current,
       now,
@@ -134,9 +171,9 @@ export function NotificationProvider({ children }) {
     });
     
     let nextRuntime = includeInsights ? finalizeNotificationRuntime(runtimeRef.current, now, true) : { ...runtimeRef.current };
-    
+
     // Sync external push schedules for upcoming days
-    nextRuntime = await syncPushNotificationSchedules(entries, settingsRef.current, nextRuntime);
+    nextRuntime = await syncPushNotificationSchedules(entries, settingsRef.current, nextRuntime, cloudOptions);
 
     setNotifications((current) => {
       const nextNotifications = generateNotifications({
@@ -147,6 +184,7 @@ export function NotificationProvider({ children }) {
         settings: settingsRef.current,
         includeInsights,
         includeReminders: true,
+        ...cloudOptions,
       });
       notificationsRef.current = nextNotifications;
       persistNotifications(nextNotifications).catch(() => {});
@@ -158,9 +196,20 @@ export function NotificationProvider({ children }) {
 
   const updateSettings = useCallback(async (updates) => {
     setSettings((current) => {
-      const next = { ...current, ...updates };
+      const merged = { ...current, ...updates };
+      const next = {
+        pushNotificationsEnabled: Boolean(merged.pushNotificationsEnabled),
+        inAppNotificationsEnabled: Boolean(merged.inAppNotificationsEnabled),
+        incomeReminders: Boolean(merged.incomeReminders),
+        expenseReminders: Boolean(merged.expenseReminders),
+        monthlyInsights: Boolean(merged.monthlyInsights),
+        exportConfirmations: Boolean(merged.exportConfirmations),
+      };
       settingsRef.current = next;
       persistSettings(next).catch(() => {});
+      if (uidRef.current) {
+        syncSettingsUpsert(uidRef.current, { notificationSettings: next }).catch(() => {});
+      }
       // Refresh to apply any new push schedule changes immediately
       refreshNotifications(undefined, { reason: 'settings-change' }).catch(() => {});
       return next;
@@ -299,11 +348,13 @@ export function NotificationProvider({ children }) {
       clearTimeout(idleTimerRef.current);
       idleTimerRef.current = null;
     }
+    firstSeenAtRef.current = null;
     await AsyncStorage.multiRemove([
       NOTIFICATION_STORAGE_KEYS.items,
       NOTIFICATION_STORAGE_KEYS.settings,
       NOTIFICATION_STORAGE_KEYS.runtime,
       NOTIFICATION_STORAGE_KEYS.requested,
+      NOTIFICATION_STORAGE_KEYS.firstSeenAt,
     ]);
   }, []);
 
@@ -370,13 +421,28 @@ export function NotificationProvider({ children }) {
 
     const hydrate = async () => {
       try {
-        const [storedSettings, storedNotifications, storedRuntime, storedEntries] = await Promise.all([
+        const [storedSettings, storedNotifications, storedRuntime, storedEntries, storedFirstSeen] = await Promise.all([
           AsyncStorage.getItem(NOTIFICATION_STORAGE_KEYS.settings),
           AsyncStorage.getItem(NOTIFICATION_STORAGE_KEYS.items),
           AsyncStorage.getItem(NOTIFICATION_STORAGE_KEYS.runtime),
           AsyncStorage.getItem('rt_entries'),
+          AsyncStorage.getItem(NOTIFICATION_STORAGE_KEYS.firstSeenAt),
         ]);
         if (!mounted) return;
+
+        let firstSeenAt = storedFirstSeen;
+        if (!firstSeenAt) {
+          firstSeenAt = new Date().toISOString();
+          AsyncStorage.setItem(NOTIFICATION_STORAGE_KEYS.firstSeenAt, firstSeenAt).catch(() => {});
+        }
+        firstSeenAtRef.current = firstSeenAt;
+
+        const cloudOptions = {
+          isSignedIn: isSignedInRef.current,
+          profileName: profileNameRef.current,
+          vehicle: vehicleRef.current,
+          firstSeenAt,
+        };
 
         let nextSettings = parseStoredSettings(storedSettings);
         // Force sync with OS on boot
@@ -407,12 +473,13 @@ export function NotificationProvider({ children }) {
           settings: nextSettings,
           includeInsights,
           includeReminders: true,
+          ...cloudOptions,
         });
         let finalizedRuntime = includeInsights
           ? finalizeNotificationRuntime(nextRuntime, new Date(), true)
           : { ...nextRuntime };
           
-        finalizedRuntime = await syncPushNotificationSchedules(nextEntries, nextSettings, finalizedRuntime);
+        finalizedRuntime = await syncPushNotificationSchedules(nextEntries, nextSettings, finalizedRuntime, cloudOptions);
 
         settingsRef.current = nextSettings;
         notificationsRef.current = generated;
@@ -472,6 +539,37 @@ export function NotificationProvider({ children }) {
 
     return () => subscription.remove();
   }, [hydrated, refreshNotifications]);
+
+  // Re-sync 14-day Cloud Backup reminder & monthly win-back copy whenever auth state, name, or vehicle changes
+  useEffect(() => {
+    if (!hydrated) return;
+    refreshNotifications(undefined, { reason: 'auth-profile-change' }).catch(() => {});
+  }, [hydrated, user?.uid, profile?.name, profile?.vehicle, refreshNotifications]);
+
+  // Apply notification settings restored from Cloud Firestore
+  useEffect(() => {
+    const syncSub = DeviceEventEmitter.addListener('CLOUD_DATA_SYNCED', ({ notificationSettings }) => {
+      if (!notificationSettings || typeof notificationSettings !== 'object') return;
+      setSettings((current) => {
+        const merged = { ...current, ...notificationSettings };
+        const pushAllowed =
+          osPermissionRef.current === 'denied' ? false : Boolean(merged.pushNotificationsEnabled);
+        const next = {
+          pushNotificationsEnabled: pushAllowed,
+          inAppNotificationsEnabled: Boolean(merged.inAppNotificationsEnabled),
+          incomeReminders: Boolean(merged.incomeReminders),
+          expenseReminders: Boolean(merged.expenseReminders),
+          monthlyInsights: Boolean(merged.monthlyInsights),
+          exportConfirmations: Boolean(merged.exportConfirmations),
+        };
+        settingsRef.current = next;
+        persistSettings(next).catch(() => {});
+        refreshNotifications(undefined, { reason: 'cloud-settings-sync' }).catch(() => {});
+        return next;
+      });
+    });
+    return () => syncSub.remove();
+  }, [persistSettings, refreshNotifications]);
 
   useEffect(() => {
     if (idleTimerRef.current) {

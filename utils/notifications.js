@@ -9,7 +9,103 @@ export const NOTIFICATION_STORAGE_KEYS = {
   settings: 'rt_notification_settings',
   runtime: 'rt_notification_runtime',
   requested: 'rt_notification_requested',
+  firstSeenAt: 'rt_first_seen_at',
 };
+
+export const CLOUD_BACKUP_REMINDER_DELAY_MS = 14 * 24 * 60 * 60 * 1000;
+export const CLOUD_BACKUP_REMINDER_ID = 'reminder-cloud-backup-14d';
+const DAY_MS = 24 * 60 * 60 * 1000;
+const ACTIVE_PUSH_WINDOW_DAYS = 5;
+const INACTIVITY_CUTOFF_DAYS = 7;
+const MONTHLY_WINBACK_INTERVAL_DAYS = 30;
+const MONTHLY_WINBACK_MONTHS_AHEAD = 6;
+
+function extractFirstName(profileName) {
+  const cleaned = typeof profileName === 'string' ? profileName.trim() : '';
+  return cleaned && cleaned.toLowerCase() !== 'driver'
+    ? cleaned.split(/\s+/)[0]
+    : '';
+}
+
+export function buildCloudBackupReminderCopy(profileName) {
+  const firstName = extractFirstName(profileName);
+  return {
+    title: firstName
+      ? `Hey ${firstName}, keep your rides safe! ☁️`
+      : 'Keep your rides safe! ☁️',
+    message: firstName
+      ? `Assalamu Alaikum ${firstName}! Your ride records are currently saved on this phone only — if you switch or reset your phone, your data can be lost. Sign in anytime for free Cloud Backup.`
+      : 'Assalamu Alaikum! Your ride records are currently saved on this phone only — if you switch or reset your phone, your data can be lost. Sign in anytime for free Cloud Backup.',
+  };
+}
+
+export function buildMonthlyWinbackMessages(profileName, vehicle = 'car') {
+  const firstName = extractFirstName(profileName);
+  const driverWord = vehicle === 'bike' ? 'riders' : 'drivers';
+  return [
+    {
+      title: `${firstName ? `${firstName}, how` : 'How'} much profit did fuel eat this month? ⛽`,
+      body: "Busy shifts don't always mean high take-home pay. Log one shift in 10 seconds to see what you actually kept after fuel.",
+    },
+    {
+      title: 'Are your rides actually profitable this week? 💸',
+      body: 'Drivers often lose 35%+ of fares to hidden fuel & maintenance costs. Tap to check your real net earnings in RideXpense.',
+    },
+    {
+      title: `New month, bigger savings target${firstName ? `, ${firstName}` : ''}! 🚀`,
+      body: `Top ${driverWord} track every fuel refill to keep more cash per trip. Open RideXpense to see your real profit margin.`,
+    },
+    {
+      title: '10 seconds today = zero guesswork at month-end 📊',
+      body: "Know instantly which days and shifts pay you the most. Tap to log today's rides & fuel.",
+    },
+    {
+      title: `${firstName ? `Hey ${firstName}, your` : 'Your'} profit dashboard is waiting 🚗`,
+      body: 'Fuel prices move fast — check your exact net savings and export a clean monthly report in one tap.',
+    },
+    {
+      title: "Quick check-in: What's your real take-home pay? ⚡",
+      body: "Don't let small daily expenses quietly drain your ride earnings. Tap to track your next shift in RideXpense.",
+    },
+  ];
+}
+
+export function evaluateUserActivity(entries = [], firstSeenAt = null, now = new Date()) {
+  const safeEntries = Array.isArray(entries) ? entries : [];
+  const realEntries = safeEntries.filter(
+    (e) => e && !String(e.id || '').startsWith('dev_seed_') && typeof e.date === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}/.test(e.date)
+  );
+
+  let latestEntryMs = null;
+  for (const e of realEntries) {
+    const ms = new Date(`${e.date.slice(0, 10)}T23:59:59`).getTime();
+    if (Number.isFinite(ms) && (latestEntryMs === null || ms > latestEntryMs)) {
+      latestEntryMs = ms;
+    }
+  }
+
+  const nowMs = now.getTime();
+  const firstSeenMs = firstSeenAt ? new Date(firstSeenAt).getTime() : nowMs;
+  const daysSinceFirstSeen = Number.isFinite(firstSeenMs) ? Math.max(0, (nowMs - firstSeenMs) / DAY_MS) : 0;
+  const daysSinceLastEntry = latestEntryMs !== null ? Math.max(0, (nowMs - latestEntryMs) / DAY_MS) : Infinity;
+
+  // User is considered active if they logged an entry within the last 7 days, or are in their first 3 days post-install
+  const isActivelyUsingApp =
+    daysSinceLastEntry <= INACTIVITY_CUTOFF_DAYS ||
+    (realEntries.length === 0 && daysSinceFirstSeen <= 3);
+
+  // Cloud Sign-In reminders are strictly reserved for active users with real logged data
+  const isActiveForCloudSignIn =
+    realEntries.length >= 2 && daysSinceLastEntry <= INACTIVITY_CUTOFF_DAYS;
+
+  return {
+    realEntryCount: realEntries.length,
+    daysSinceFirstSeen,
+    daysSinceLastEntry,
+    isActivelyUsingApp,
+    isActiveForCloudSignIn,
+  };
+}
 
 import * as Notifications from 'expo-notifications';
 
@@ -169,86 +265,156 @@ export async function triggerPushNotification(title, message, data = {}) {
   }
 }
 
-export async function syncPushNotificationSchedules(entries, settings, runtime) {
+export async function syncPushNotificationSchedules(entries, settings, runtime, cloudOptions = {}) {
   try {
     await Notifications.cancelAllScheduledNotificationsAsync();
     
     if (!settings?.pushNotificationsEnabled) return runtime;
 
     const now = new Date();
-    const nextRuntime = { ...(runtime || { lastIncomeMsgIdx: -1, lastExpenseMsgIdx: -1, lastInsightMsgIdx: -1 }) };
+    const nextRuntime = {
+      ...(runtime || { lastIncomeMsgIdx: -1, lastExpenseMsgIdx: -1, lastInsightMsgIdx: -1 }),
+    };
+    const { isSignedIn = false, profileName = '', vehicle = 'car', firstSeenAt = null } = cloudOptions || {};
+    const activity = evaluateUserActivity(entries, firstSeenAt, now);
 
-    for (let i = 0; i < 7; i++) {
-      const targetDate = new Date(now);
-      targetDate.setDate(targetDate.getDate() + i);
-      const dayKey = getDayKey(targetDate);
-      
-      const dayEntries = entries.filter((entry) => entry?.date === dayKey);
-      const hasIncome = dayEntries.some((entry) => entry?.type === 'income');
-      const hasExpense = dayEntries.some((entry) => entry?.type === 'expense');
+    // 1. Regular push notifications ONLY run while the user actively uses the app.
+    //    Scheduled for at most ACTIVE_PUSH_WINDOW_DAYS (5 days) ahead so if the user stops
+    //    using the app, all daily & regular notifications stop automatically.
+    if (activity.isActivelyUsingApp) {
+      for (let i = 0; i < ACTIVE_PUSH_WINDOW_DAYS; i++) {
+        const targetDate = new Date(now);
+        targetDate.setDate(targetDate.getDate() + i);
+        const dayKey = getDayKey(targetDate);
+        
+        const dayEntries = entries.filter((entry) => entry?.date === dayKey);
+        const hasIncome = dayEntries.some((entry) => entry?.type === 'income');
+        const hasExpense = dayEntries.some((entry) => entry?.type === 'expense');
 
-      if (!hasIncome && settings?.incomeReminders !== false) {
-        const incomeTime = new Date(targetDate);
-        incomeTime.setHours(20, 0, 0, 0);
-        if (incomeTime > now) {
-          const { msg, index } = getRandomMessage(INCOME_MESSAGES, nextRuntime.lastIncomeMsgIdx);
-          nextRuntime.lastIncomeMsgIdx = index;
-          
-          await Notifications.scheduleNotificationAsync({
-            content: {
-              title: msg.title,
-              body: msg.message,
-              data: { actionTarget: 'Add', actionParams: { presetType: 'income', source: 'push-reminder' } },
-            },
-            trigger: {
-              type: Notifications.SchedulableTriggerInputTypes.DATE,
-              date: incomeTime,
-            },
-          });
+        if (!hasIncome && settings?.incomeReminders !== false) {
+          const incomeTime = new Date(targetDate);
+          incomeTime.setHours(20, 0, 0, 0);
+          if (incomeTime > now) {
+            const { msg, index } = getRandomMessage(INCOME_MESSAGES, nextRuntime.lastIncomeMsgIdx);
+            nextRuntime.lastIncomeMsgIdx = index;
+            
+            await Notifications.scheduleNotificationAsync({
+              content: {
+                title: msg.title,
+                body: msg.message,
+                data: { actionTarget: 'Add', actionParams: { presetType: 'income', source: 'push-reminder' } },
+              },
+              trigger: {
+                type: Notifications.SchedulableTriggerInputTypes.DATE,
+                date: incomeTime,
+                ...(Platform.OS === 'android' ? { channelId: 'default' } : {}),
+              },
+            });
+          }
+        }
+
+        if (!hasExpense && settings?.expenseReminders !== false) {
+          const expenseTime = new Date(targetDate);
+          expenseTime.setHours(20, 15, 0, 0);
+          if (expenseTime > now) {
+            const { msg, index } = getRandomMessage(EXPENSE_MESSAGES, nextRuntime.lastExpenseMsgIdx);
+            nextRuntime.lastExpenseMsgIdx = index;
+
+            await Notifications.scheduleNotificationAsync({
+              content: {
+                title: msg.title,
+                body: msg.message,
+                data: { actionTarget: 'Add', actionParams: { presetType: 'expense', source: 'push-reminder' } },
+              },
+              trigger: {
+                type: Notifications.SchedulableTriggerInputTypes.DATE,
+                date: expenseTime,
+                ...(Platform.OS === 'android' ? { channelId: 'default' } : {}),
+              },
+            });
+          }
         }
       }
 
-      if (!hasExpense && settings?.expenseReminders !== false) {
-        const expenseTime = new Date(targetDate);
-        expenseTime.setHours(20, 15, 0, 0);
-        if (expenseTime > now) {
-          const { msg, index } = getRandomMessage(EXPENSE_MESSAGES, nextRuntime.lastExpenseMsgIdx);
-          nextRuntime.lastExpenseMsgIdx = index;
+      const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+      const insightTime = new Date(endOfMonth);
+      insightTime.setDate(insightTime.getDate() - 3);
+      insightTime.setHours(10, 0, 0, 0);
+      if (
+        insightTime > now &&
+        (insightTime.getTime() - now.getTime()) <= INACTIVITY_CUTOFF_DAYS * DAY_MS &&
+        settings?.monthlyInsights !== false
+      ) {
+        const { msg, index } = getRandomMessage(MONTHLY_INSIGHT_MESSAGES, nextRuntime.lastInsightMsgIdx);
+        nextRuntime.lastInsightMsgIdx = index;
 
-          await Notifications.scheduleNotificationAsync({
-            content: {
-              title: msg.title,
-              body: msg.message,
-              data: { actionTarget: 'Add', actionParams: { presetType: 'expense', source: 'push-reminder' } },
-            },
-            trigger: {
-              type: Notifications.SchedulableTriggerInputTypes.DATE,
-              date: expenseTime,
-            },
-          });
+        await Notifications.scheduleNotificationAsync({
+          content: {
+            title: msg.title,
+            body: msg.message,
+            data: { actionTarget: 'Reports', actionParams: { source: 'monthly-reminder' } },
+          },
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.DATE,
+            date: insightTime,
+            ...(Platform.OS === 'android' ? { channelId: 'default' } : {}),
+          },
+        });
+      }
+
+      // 2. 14-day personalized Cloud Backup reminder — ONLY for active users who haven't signed in
+      if (!isSignedIn && activity.isActiveForCloudSignIn && firstSeenAt && !nextRuntime.cloudBackupPushSent) {
+        const firstSeenMs = new Date(firstSeenAt).getTime();
+        if (Number.isFinite(firstSeenMs)) {
+          const dueMs = firstSeenMs + CLOUD_BACKUP_REMINDER_DELAY_MS;
+          const reminderDate = new Date(Math.max(dueMs, now.getTime() + DAY_MS));
+          reminderDate.setHours(19, 0, 0, 0);
+
+          if (reminderDate > now && (reminderDate.getTime() - now.getTime()) <= INACTIVITY_CUTOFF_DAYS * DAY_MS) {
+            const copy = buildCloudBackupReminderCopy(profileName);
+            await Notifications.scheduleNotificationAsync({
+              content: {
+                title: copy.title,
+                body: copy.message,
+                data: { actionTarget: 'Profile', actionParams: { openCloudAuth: true, source: 'cloud-backup-14d' } },
+              },
+              trigger: {
+                type: Notifications.SchedulableTriggerInputTypes.DATE,
+                date: reminderDate,
+                ...(Platform.OS === 'android' ? { channelId: 'default' } : {}),
+              },
+            });
+            if (now.getTime() >= dueMs) {
+              nextRuntime.cloudBackupPushSent = true;
+            }
+          }
         }
       }
     }
 
-    const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-    const insightTime = new Date(endOfMonth);
-    insightTime.setDate(insightTime.getDate() - 3);
-    insightTime.setHours(10, 0, 0, 0); 
-    if (insightTime > now && settings?.monthlyInsights !== false) {
-      const { msg, index } = getRandomMessage(MONTHLY_INSIGHT_MESSAGES, nextRuntime.lastInsightMsgIdx);
-      nextRuntime.lastInsightMsgIdx = index;
-
-      await Notifications.scheduleNotificationAsync({
-        content: {
-          title: msg.title,
-          body: msg.message,
-          data: { actionTarget: 'Reports', actionParams: { source: 'monthly-reminder' } },
-        },
-        trigger: {
-          type: Notifications.SchedulableTriggerInputTypes.DATE,
-          date: insightTime,
-        },
-      });
+    // 3. Monthly High-CTR Win-Back Notification (fires ONCE per month ONLY if user becomes inactive).
+    //    Whenever the user opens/uses the app, this schedule is cancelled and pushed 30 days forward,
+    //    so active users never see it and inactive users get exactly 1 high-CTR nudge per month.
+    const winbackPool = buildMonthlyWinbackMessages(profileName, vehicle);
+    const startIdx = typeof nextRuntime.winbackMsgOffset === 'number' ? nextRuntime.winbackMsgOffset : 0;
+    for (let m = 1; m <= MONTHLY_WINBACK_MONTHS_AHEAD; m++) {
+      const winbackDate = new Date(now.getTime() + m * MONTHLY_WINBACK_INTERVAL_DAYS * DAY_MS);
+      winbackDate.setHours(19, 30, 0, 0);
+      if (winbackDate > now) {
+        const msg = winbackPool[(startIdx + m - 1) % winbackPool.length];
+        await Notifications.scheduleNotificationAsync({
+          content: {
+            title: msg.title,
+            body: msg.body,
+            data: { actionTarget: 'Dashboard', actionParams: { source: 'monthly-winback' } },
+          },
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.DATE,
+            date: winbackDate,
+            ...(Platform.OS === 'android' ? { channelId: 'default' } : {}),
+          },
+        });
+      }
     }
 
     return nextRuntime;
@@ -698,6 +864,9 @@ export function generateNotifications({
   settings = {},
   includeInsights = true,
   includeReminders = true,
+  isSignedIn = false,
+  profileName = '',
+  firstSeenAt = null,
 }) {
   if (settings.inAppNotificationsEnabled === false) return Array.isArray(existingNotifications) ? existingNotifications : [];
 
@@ -755,6 +924,43 @@ export function generateNotifications({
     buildReminderNotifications(safeEntries, now, existing, runtime).forEach((notification) => {
       pushIfNew(notification);
     });
+
+    // 14-day personalized Cloud Backup reminder (in-app) — strictly for active users
+    if (isSignedIn) {
+      const idx = nextNotifications.findIndex((n) => n?.id === CLOUD_BACKUP_REMINDER_ID);
+      if (idx !== -1 && nextNotifications[idx].status !== 'completed') {
+        const ts = now.toISOString();
+        nextNotifications[idx] = {
+          ...nextNotifications[idx],
+          read: true,
+          readAt: nextNotifications[idx].readAt || ts,
+          status: 'completed',
+          completedAt: ts,
+        };
+      }
+    } else if (firstSeenAt) {
+      const firstSeenMs = new Date(firstSeenAt).getTime();
+      const activity = evaluateUserActivity(safeEntries, firstSeenAt, now);
+      if (
+        activity.isActiveForCloudSignIn &&
+        Number.isFinite(firstSeenMs) &&
+        (now.getTime() - firstSeenMs) >= CLOUD_BACKUP_REMINDER_DELAY_MS
+      ) {
+        const copy = buildCloudBackupReminderCopy(profileName);
+        pushIfNew({
+          id: CLOUD_BACKUP_REMINDER_ID,
+          type: NOTIFICATION_TYPE.reminder,
+          subtype: 'cloud-backup-reminder',
+          title: copy.title,
+          message: copy.message,
+          createdAt: now.toISOString(),
+          actionTarget: 'Profile',
+          actionParams: { openCloudAuth: true },
+          ctaLabel: 'Back Up Now',
+          metadata: { reminder: 'cloud-backup-14d' },
+        });
+      }
+    }
   }
 
   return nextNotifications.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));

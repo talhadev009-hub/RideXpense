@@ -1,12 +1,16 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert } from 'react-native';
+import { DeviceEventEmitter } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import {
+  getBackupMode,
   getLastSyncTime,
   inspectCloudBackup,
   refuseAndScheduleBackupDeletion,
+  setBackupMode as persistBackupMode,
   syncAllWithCloud,
 } from '../services/cloudSync';
+import { initExportQuotaOnSignUp } from '../services/exportQuota';
 import { setAnalyticsUser, trackEvent } from '../services/analytics';
 
 const IS_EXPO_GO = Constants.appOwnership === 'expo' || Constants.executionEnvironment === 'storeClient';
@@ -79,8 +83,13 @@ const AuthContext = createContext({
   syncStatus: 'idle',
   lastSyncedAt: null,
   syncError: null,
+  backupMode: 'auto',
   pendingBackupOffer: null,
   backupActionLoading: false,
+  cloudDialog: null,
+  showCloudDialog: () => {},
+  dismissCloudDialog: () => {},
+  updateBackupMode: async () => {},
   signInWithGoogle: async () => {},
   signInWithEmail: async () => {},
   signUpWithEmail: async () => {},
@@ -98,11 +107,33 @@ export function AuthProvider({ children }) {
   const [syncStatus, setSyncStatus] = useState('idle'); // 'idle' | 'syncing' | 'synced' | 'error'
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
   const [syncError, setSyncError] = useState(null);
+  const [backupMode, setBackupModeState] = useState('auto'); // 'auto' | 'manual'
   const [pendingBackupOffer, setPendingBackupOffer] = useState(null);
   const [backupActionLoading, setBackupActionLoading] = useState(false);
+  const [cloudDialog, setCloudDialog] = useState(null);
 
   const syncingRef = useRef(false);
   const interactiveSignInRef = useRef(false);
+  const isNewSignUpRef = useRef(false);
+  const backupModeRef = useRef('auto');
+
+  const dismissCloudDialog = useCallback(() => {
+    setCloudDialog(null);
+  }, []);
+
+  const showCloudDialog = useCallback((config) => {
+    setCloudDialog({
+      visible: true,
+      ...config,
+    });
+  }, []);
+
+  const updateBackupMode = useCallback(async (nextMode) => {
+    const clean = await persistBackupMode(nextMode);
+    backupModeRef.current = clean;
+    setBackupModeState(clean);
+    return clean;
+  }, []);
 
   const runSync = useCallback(async (targetUid, options = {}) => {
     if (!targetUid || syncingRef.current) return null;
@@ -141,16 +172,42 @@ export function AuthProvider({ children }) {
           await authInstance.signOut();
         }
       }
+      await AsyncStorage.removeItem('rt_cloud_last_sync').catch(() => {});
+      setLastSyncedAt(null);
     } catch {
       // Non-fatal
     }
   }, []);
 
-  const handleSignedInUser = useCallback(async (firebaseUser, isInteractive) => {
+  const handleSignedInUser = useCallback(async (firebaseUser, isInteractive, isNewSignUp = false) => {
     if (!firebaseUser?.uid) return;
     setSyncStatus('syncing');
     setSyncError(null);
     try {
+      // Brand-new sign-up: NEVER show the Restore Backup modal — immediately back up local data
+      if (isNewSignUp) {
+        setPendingBackupOffer(null);
+        // Anchor the 30-day first-month 10-export bonus to Google's server clock at sign-up
+        initExportQuotaOnSignUp(firebaseUser.uid).catch(() => {});
+        const res = await runSync(firebaseUser.uid, { email: firebaseUser.email || null });
+        if (res?.synced) {
+          showCloudDialog({
+            tone: 'success',
+            icon: 'check-circle',
+            title: 'Account Created',
+            message: res.uploadedCount > 0
+              ? `Your account is ready and ${res.uploadedCount} existing local ${res.uploadedCount === 1 ? 'entry has' : 'entries have'} been safely backed up without overwriting anything.`
+              : 'Your account is ready and cloud backup is now enabled.',
+            details: [
+              { label: 'Account', value: firebaseUser.email || 'Signed In' },
+              { label: 'Backed Up', value: `${res.totalEntriesCount ?? res.uploadedCount ?? 0} rides`, valueColor: '#4de082' },
+            ],
+            confirmLabel: 'Done',
+          });
+        }
+        return;
+      }
+
       const inspection = await inspectCloudBackup(firebaseUser.uid);
 
       if (inspection.hasBackup && (isInteractive || inspection.deleteAfter)) {
@@ -167,26 +224,55 @@ export function AuthProvider({ children }) {
         return;
       }
 
-      // No existing cloud backup (or already-active session): sync local data -> cloud
-      const res = await runSync(firebaseUser.uid);
+      // On passive app startup in Manual backup mode, do not auto-sync until user presses Back Up Now
+      if (!isInteractive && backupModeRef.current === 'manual') {
+        setSyncStatus('idle');
+        return;
+      }
+
+      // No existing cloud backup (or active Automatic session): merge local data -> cloud safely
+      if (isInteractive) {
+        // First-time Google sign-up (no prior backup) also initializes the server-anchored export quota
+        initExportQuotaOnSignUp(firebaseUser.uid).catch(() => {});
+      }
+      const localProfileRaw = await AsyncStorage.getItem('rt_profile').catch(() => null);
+      const isStillOnboarding = !localProfileRaw;
+      const res = await runSync(firebaseUser.uid, { email: firebaseUser.email || null });
       if (isInteractive && res?.synced) {
         const msg = inspection.purgedExpired
-          ? 'Your previous refused backup had expired and was deleted. Your current local data is now backed up.'
-          : res.uploadedCount > 0
-            ? `${res.uploadedCount} local ${res.uploadedCount === 1 ? 'entry' : 'entries'} safely backed up to your cloud account.`
-            : 'Cloud backup is now enabled for your account.';
-        Alert.alert('Cloud Backup Enabled', msg);
+          ? 'Your previous refused backup had expired and was deleted. Your current local rides are now backed up.'
+          : isStillOnboarding
+            ? 'No previous cloud backup was found for this account. Complete setup and your rides will automatically back up to this account.'
+            : res.uploadedCount > 0
+              ? `${res.uploadedCount} existing local ${res.uploadedCount === 1 ? 'entry' : 'entries'} safely backed up to your cloud account.`
+              : 'Cloud backup is now enabled for your account.';
+        showCloudDialog({
+          tone: 'success',
+          icon: 'cloud',
+          title: 'Cloud Backup Enabled',
+          message: msg,
+          details: [
+            { label: 'Account', value: firebaseUser.email || 'Signed In' },
+            ...(res.totalEntriesCount !== undefined
+              ? [{ label: 'Total in Cloud', value: `${res.totalEntriesCount} rides`, valueColor: '#4de082' }]
+              : []),
+          ],
+          confirmLabel: 'Got It',
+        });
       }
     } catch (e) {
       setSyncStatus('error');
       setSyncError(e?.message || 'Could not check cloud backup.');
     }
-  }, [runSync]);
+  }, [runSync, showCloudDialog]);
 
   useEffect(() => {
     let mounted = true;
-    getLastSyncTime().then((ts) => {
-      if (mounted && ts) setLastSyncedAt(ts);
+    Promise.all([getLastSyncTime(), getBackupMode()]).then(([ts, mode]) => {
+      if (!mounted) return;
+      if (ts) setLastSyncedAt(ts);
+      backupModeRef.current = mode;
+      setBackupModeState(mode);
     });
 
     const authInstance = getAuthInstance();
@@ -209,10 +295,13 @@ export function AuthProvider({ children }) {
       setAuthReady(true);
 
       if (firebaseUser?.uid) {
+        AsyncStorage.setItem('rt_tutorial_completed', 'true').catch(() => {});
         setAnalyticsUser(firebaseUser.uid, { cloud_backup: 'enabled' });
         const wasInteractive = interactiveSignInRef.current;
+        const wasNewSignUp = isNewSignUpRef.current;
         interactiveSignInRef.current = false;
-        handleSignedInUser(firebaseUser, wasInteractive);
+        isNewSignUpRef.current = false;
+        handleSignedInUser(firebaseUser, wasInteractive, wasNewSignUp);
       } else {
         setAnalyticsUser(null, { cloud_backup: 'disabled' });
         setSyncStatus('idle');
@@ -276,22 +365,65 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
-  const signUpWithEmail = useCallback(async (email, password) => {
+  const signUpWithEmail = useCallback(async (email, password, extraDetails = {}) => {
     const authInstance = getAuthInstance();
     if (!authInstance) {
       throw new Error('Cloud Sync requires a Development or Play Store build (not Expo Go).');
     }
     try {
+      // Save extra sign-up profile details locally first so handleSignedInUser syncs them directly to Firestore
+      const cleanName = String(extraDetails?.name || '').replace(/\s{2,}/g, ' ').trim().slice(0, 25);
+      const cleanPhone = String(extraDetails?.phone || '').trim().slice(0, 20);
+      const cleanCity = String(extraDetails?.city || '').trim().slice(0, 40);
+      try {
+        const rawProf = await AsyncStorage.getItem('rt_profile');
+        const parsedProf = rawProf ? JSON.parse(rawProf) : {};
+        const nextProf = {
+          ...(parsedProf && typeof parsedProf === 'object' ? parsedProf : {}),
+          ...(cleanName ? { name: cleanName } : {}),
+          ...(cleanPhone ? { phone: cleanPhone } : {}),
+          ...(cleanCity ? { city: cleanCity } : {}),
+          vehicle: parsedProf?.vehicle === 'bike' ? 'bike' : 'car',
+          platforms: Array.isArray(parsedProf?.platforms) ? parsedProf.platforms : [],
+          updatedAt: new Date().toISOString(),
+        };
+        await AsyncStorage.setItem('rt_profile', JSON.stringify(nextProf));
+      } catch {
+        // Non-fatal
+      }
+
       interactiveSignInRef.current = true;
+      isNewSignUpRef.current = true;
       const cleanEmail = String(email || '').trim();
       const userCred = authModule?.createUserWithEmailAndPassword
         ? await authModule.createUserWithEmailAndPassword(authInstance, cleanEmail, password)
         : await authInstance.createUserWithEmailAndPassword(cleanEmail, password);
 
+      if (cleanName && userCred?.user) {
+        try {
+          if (authModule?.updateProfile) {
+            await authModule.updateProfile(userCred.user, { displayName: cleanName });
+          } else if (typeof userCred.user.updateProfile === 'function') {
+            await userCred.user.updateProfile({ displayName: cleanName });
+          }
+        } catch {
+          // Non-fatal
+        }
+      }
+
+      // Immediately refresh ProfileContext in memory with the newly saved sign-up details
+      try {
+        const latestProfRaw = await AsyncStorage.getItem('rt_profile');
+        if (latestProfRaw) {
+          DeviceEventEmitter.emit('CLOUD_DATA_SYNCED', { profile: JSON.parse(latestProfRaw) });
+        }
+      } catch {}
+
       trackEvent('sign_up', { method: 'email' });
       return userCred?.user || null;
     } catch (err) {
       interactiveSignInRef.current = false;
+      isNewSignUpRef.current = false;
       throw new Error(friendlyAuthError(err));
     }
   }, []);
@@ -301,14 +433,20 @@ export function AuthProvider({ children }) {
     if (!authInstance) {
       throw new Error('Cloud Sync requires a Development or Play Store build.');
     }
+    const cleanEmail = String(email || '').trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw new Error('Please enter a valid email address.');
+    }
     try {
-      const cleanEmail = String(email || '').trim();
       if (authModule?.sendPasswordResetEmail) {
         await authModule.sendPasswordResetEmail(authInstance, cleanEmail);
       } else {
         await authInstance.sendPasswordResetEmail(cleanEmail);
       }
     } catch (err) {
+      if (err?.code === 'auth/user-not-found') {
+        throw new Error('No account is registered with this email address.');
+      }
       throw new Error(friendlyAuthError(err));
     }
   }, []);
@@ -323,21 +461,44 @@ export function AuthProvider({ children }) {
     if (!targetUid) return;
     setBackupActionLoading(true);
     try {
-      const res = await runSync(targetUid, { isRestore: true });
+      const res = await runSync(targetUid, {
+        isRestore: true,
+        email: pendingBackupOffer?.email || user?.email || null,
+      });
       setPendingBackupOffer(null);
       trackEvent('cloud_backup_restored', {
         restored_count: res?.downloadedCount || 0,
       });
-      Alert.alert(
-        'Backup Restored',
-        'Your cloud backup has been restored to RideXpense.'
-      );
+      const details = [];
+      if (res?.downloadedCount > 0) {
+        details.push({ label: 'Restored from Cloud', value: `${res.downloadedCount} rides`, valueColor: '#4de082' });
+      }
+      if (res?.uploadedCount > 0) {
+        details.push({ label: 'Local Rides Kept & Synced', value: `${res.uploadedCount} rides`, valueColor: '#a4c9ff' });
+      }
+      if (res?.totalEntriesCount !== undefined) {
+        details.push({ label: 'Total Saved Rides', value: `${res.totalEntriesCount} rides` });
+      }
+      showCloudDialog({
+        tone: 'success',
+        icon: 'download-cloud',
+        title: 'Backup Restored',
+        message: 'Your cloud backup has been safely restored and merged with any existing rides on this phone.',
+        details,
+        confirmLabel: 'Great',
+      });
     } catch (e) {
-      Alert.alert('Restore Failed', e?.message || 'Could not restore backup right now.');
+      showCloudDialog({
+        tone: 'error',
+        icon: 'alert-circle',
+        title: 'Restore Failed',
+        message: e?.message || 'Could not restore backup right now. Please check your connection and try again.',
+        confirmLabel: 'OK',
+      });
     } finally {
       setBackupActionLoading(false);
     }
-  }, [pendingBackupOffer?.uid, runSync, user?.uid]);
+  }, [pendingBackupOffer?.email, pendingBackupOffer?.uid, runSync, showCloudDialog, user?.email, user?.uid]);
 
   const refuseBackupRestore = useCallback(async () => {
     const targetUid = pendingBackupOffer?.uid || user?.uid;
@@ -354,21 +515,33 @@ export function AuthProvider({ children }) {
         ? new Date(result.deleteAfter).toLocaleDateString('en', { month: 'short', day: 'numeric', year: 'numeric' })
         : '7 days';
 
-      Alert.alert(
-        'Backup Not Restored',
-        `You chose to start without this backup. Your old cloud backup is scheduled for permanent deletion on ${deleteDateStr} (after 7 days). If you change your mind before then, sign in again to restore it.`
-      );
+      showCloudDialog({
+        tone: 'info',
+        icon: 'clock',
+        title: 'Backup Not Restored',
+        message: 'You chose to continue without this backup. Your old cloud backup will be permanently deleted in 7 days — sign in again before then if you change your mind.',
+        details: [
+          { label: 'Scheduled Deletion', value: deleteDateStr, valueColor: '#ffb4ab' },
+        ],
+        confirmLabel: 'Understood',
+      });
     } catch (e) {
-      Alert.alert('Error', e?.message || 'Could not schedule backup deletion right now.');
+      showCloudDialog({
+        tone: 'error',
+        icon: 'alert-circle',
+        title: 'Could Not Schedule Deletion',
+        message: e?.message || 'Could not schedule backup deletion right now.',
+        confirmLabel: 'OK',
+      });
     } finally {
       setBackupActionLoading(false);
     }
-  }, [pendingBackupOffer?.uid, performSignOut, user?.uid]);
+  }, [pendingBackupOffer?.uid, performSignOut, showCloudDialog, user?.uid]);
 
   const syncNow = useCallback(async () => {
     if (!user?.uid) return null;
-    return runSync(user.uid);
-  }, [runSync, user?.uid]);
+    return runSync(user.uid, { email: user.email || null });
+  }, [runSync, user?.email, user?.uid]);
 
   const value = useMemo(() => ({
     user,
@@ -378,8 +551,13 @@ export function AuthProvider({ children }) {
     syncStatus,
     lastSyncedAt,
     syncError,
+    backupMode,
     pendingBackupOffer,
     backupActionLoading,
+    cloudDialog,
+    showCloudDialog,
+    dismissCloudDialog,
+    updateBackupMode,
     signInWithGoogle,
     signInWithEmail,
     signUpWithEmail,
@@ -395,8 +573,13 @@ export function AuthProvider({ children }) {
     syncStatus,
     lastSyncedAt,
     syncError,
+    backupMode,
     pendingBackupOffer,
     backupActionLoading,
+    cloudDialog,
+    showCloudDialog,
+    dismissCloudDialog,
+    updateBackupMode,
     signInWithGoogle,
     signInWithEmail,
     signUpWithEmail,

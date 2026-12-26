@@ -1,18 +1,20 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
-  View, Text, TextInput, TouchableOpacity,
-  ScrollView, StyleSheet, Animated, Keyboard,
-  Platform, KeyboardAvoidingView, TouchableWithoutFeedback
+  View, Text, TextInput, TouchableOpacity, Pressable,
+  ScrollView, StyleSheet, Animated, Keyboard, DeviceEventEmitter,
+  Platform, KeyboardAvoidingView, TouchableWithoutFeedback, BackHandler
 } from 'react-native';
 import { Ionicons, Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DatePickerModal from '../components/DatePickerModal';
+import CloudBackupPromptModal from '../components/CloudBackupPromptModal';
 import { useProfile } from '../context/ProfileContext';
 import { useAuth } from '../context/AuthContext';
+import { useTutorial } from '../context/TutorialContext';
 import { useNotifications } from '../context/NotificationContext';
-import { syncEntryUpsert } from '../services/cloudSync';
-import { trackEvent } from '../services/analytics';
+import { syncEntryUpsert, safeParseEntries } from '../services/cloudSync';
+import { trackEvent, getAmountBucket } from '../services/analytics';
 import { useFocusEffect } from '@react-navigation/native';
 
 const C = {
@@ -74,6 +76,7 @@ export default function AddEntryScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
   const [type, setType]             = useState('expense');
   const [editingId, setEditingId]   = useState(null);
+  const [editingVehicle, setEditingVehicle] = useState(null);
   const [amount, setAmount]         = useState('');
   const [amountError, setAmountError] = useState(false);
   const [cat, setCat]               = useState('Fuel');
@@ -89,10 +92,36 @@ export default function AddEntryScreen({ navigation, route }) {
   const appliedExportMonthTokenRef = useRef(null);
   
   const [showSuccess, setShowSuccess] = useState(false);
+  const [showCloudPrompt, setShowCloudPrompt] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
   const { profile } = useProfile();
-  const { uid } = useAuth();
+  const { user, uid, signInWithGoogle } = useAuth();
+  const { active: tutorialActive, currentStep, registerTarget } = useTutorial();
   const { refreshNotifications } = useNotifications();
+  const scrollRef = useRef(null);
+  const toggleRef = useRef(null);
+  const amountRef = useRef(null);
+  const amountInputRef = useRef(null);
+  const categoryRef = useRef(null);
+  const dateRef = useRef(null);
+  const noteRef = useRef(null);
+
+  useEffect(() => {
+    registerTarget('add_toggle', toggleRef);
+    registerTarget('add_amount', amountRef);
+    registerTarget('add_category', categoryRef);
+    registerTarget('add_date', dateRef);
+    registerTarget('add_note_save', noteRef);
+  }, [registerTarget]);
+
+  useEffect(() => {
+    if (!tutorialActive || currentStep?.screen !== 'Add') return;
+    if (currentStep.id === 'add_date' || currentStep.id === 'add_note_save') {
+      scrollRef.current?.scrollToEnd?.({ animated: false });
+    } else {
+      scrollRef.current?.scrollTo?.({ y: 0, animated: false });
+    }
+  }, [tutorialActive, currentStep?.screen, currentStep?.id]);
 
   useFocusEffect(
     useCallback(() => {
@@ -140,6 +169,7 @@ export default function AddEntryScreen({ navigation, route }) {
     const editEntry = route.params?.editEntry;
     if (!editEntry || !editEntry.id) return;
     setEditingId(String(editEntry.id));
+    setEditingVehicle(editEntry.vehicle === 'car' || editEntry.vehicle === 'bike' ? editEntry.vehicle : null);
     setType(editEntry.type === 'income' ? 'income' : 'expense');
     setAmount(String(editEntry.amount ?? ''));
     setAmountError(false);
@@ -154,11 +184,35 @@ export default function AddEntryScreen({ navigation, route }) {
     return () => { if (navTimeout.current) clearTimeout(navTimeout.current); };
   }, []);
 
+  const handleClose = useCallback(() => {
+    Keyboard.dismiss();
+    if (editingId) {
+      setEditingId(null);
+      setEditingVehicle(null);
+      setAmount('');
+      setNote('');
+      setDate(nowStr);
+      navigation.navigate('History');
+      return;
+    }
+    navigation.goBack();
+  }, [editingId, navigation, nowStr]);
+
+  useEffect(() => {
+    if (!editingId) return undefined;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      handleClose();
+      return true;
+    });
+    return () => sub.remove();
+  }, [editingId, handleClose]);
+
   useEffect(() => {
     const unsubscribe = navigation.addListener('blur', () => {
       if (navTimeout.current) clearTimeout(navTimeout.current);
       if (editingId) {
         setEditingId(null);
+        setEditingVehicle(null);
         setAmount('');
         setNote('');
         setDate(nowStr);
@@ -226,17 +280,19 @@ export default function AddEntryScreen({ navigation, route }) {
 if (!amt || amt <= 0) { setAmountError(true); return; }
     try {
       const existing = await AsyncStorage.getItem('rt_entries');
-      const entries  = existing ? JSON.parse(existing) : [];
+      const entries  = safeParseEntries(existing);
 
       if (editingId) {
-        // Preserve the permanent unique ID during edits
+        // Preserve the permanent unique ID and vehicle tag during edits
         const updatedEntry = {
-          id:       editingId,
+          id:        editingId,
           type,
-          amount:   amt,
-          category: cat,
-          date:     date,
+          amount:    amt,
+          category:  cat,
+          date:      date,
           note,
+          updatedAt: new Date().toISOString(),
+          ...(editingVehicle ? { vehicle: editingVehicle } : { vehicle }),
         };
         const nextEntries = entries.map((item) =>
           String(item.id) === String(editingId) ? updatedEntry : item
@@ -245,9 +301,15 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
         if (uid) {
           syncEntryUpsert(uid, updatedEntry).catch(() => {});
         }
-        trackEvent('entry_edited', { entry_type: type, category: cat });
+        trackEvent('entry_edited', {
+          entry_type: type,
+          category: cat,
+          vehicle: editingVehicle || vehicle,
+          amount_bucket: getAmountBucket(amt),
+        });
         await refreshNotifications(nextEntries, { reason: 'data-change' });
         setEditingId(null);
+        setEditingVehicle(null);
         setAmount('');
         setNote('');
         setDate(nowStr);
@@ -256,23 +318,45 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
       }
 
       const newEntry = {
-        id:       `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+        id:        `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
         type,
-        amount:   amt,
-        category: cat,
-        date:     date,
+        amount:    amt,
+        category:  cat,
+        date:      date,
         note,
+        vehicle,
+        updatedAt: new Date().toISOString(),
       };
       entries.push(newEntry);
       await AsyncStorage.setItem('rt_entries', JSON.stringify(entries));
       if (uid) {
         syncEntryUpsert(uid, newEntry).catch(() => {});
       }
-      trackEvent('entry_added', { entry_type: type, category: cat });
+      trackEvent('entry_added', {
+        entry_type: type,
+        category: cat,
+        vehicle,
+        amount_bucket: getAmountBucket(amt),
+      });
       await refreshNotifications(entries, { reason: 'data-change' });
       setAmount(''); setNote('');
       showToast('Entry saved successfully!');
       setShowSuccess(true);
+
+      // After tutorial is complete, show a one-time Cloud Backup prompt for active users (once real entries exist)
+      const realEntryCount = entries.filter((e) => !String(e?.id || '').startsWith('dev_seed_')).length;
+      if (!user && !tutorialActive && realEntryCount >= 1) {
+        try {
+          const [tutorialDone, promptDone] = await Promise.all([
+            AsyncStorage.getItem('rt_tutorial_completed'),
+            AsyncStorage.getItem('rt_first_entry_cloud_prompt_done'),
+          ]);
+          if (tutorialDone === 'true' && promptDone !== 'true') {
+            await AsyncStorage.setItem('rt_first_entry_cloud_prompt_done', 'true');
+            setTimeout(() => setShowCloudPrompt(true), 450);
+          }
+        } catch {}
+      }
     } catch (e) {
       console.error('Save error:', e);
     }
@@ -298,7 +382,7 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
 
       {/* Header */}
       <View style={s.cleanHeader}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={{ padding: 4 }}>
+        <TouchableOpacity onPress={handleClose} style={{ padding: 4 }}>
           <Ionicons name="close" size={28} color={C.textPrimary} />
         </TouchableOpacity>
         <Text style={s.cleanHeaderTitle}>{editingId ? 'Edit Entry' : 'Add Entry'}</Text>
@@ -310,7 +394,7 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
         keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
       >
         <ScrollView
-          
+          ref={scrollRef}
           contentContainerStyle={{
             paddingHorizontal: 16,
             paddingBottom: keyboardHeight > 0 ? keyboardHeight : 12,
@@ -320,7 +404,7 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
           keyboardDismissMode="none"
         >
           {/* Toggle */}
-          <View style={s.toggle}>
+          <View ref={toggleRef} collapsable={false} style={s.toggle}>
             <TouchableOpacity
               style={[s.toggleBtn, type === 'expense' && s.toggleExpenseActive]}
               onPress={() => switchType('expense')}
@@ -340,49 +424,63 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
           </View>
 
           {/* Amount */}
-          <View style={s.amountCard}>
-            <Text style={s.amountLabel}>AMOUNT</Text>
-            <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center' }}>
-              <Text style={s.amountRs}>₨</Text>
-              <TextInput
-                style={s.amountInput}
-                value={amount}
-                onChangeText={v => { setAmount(v); setAmountError(false); }}
-                keyboardType="numeric"
-                placeholder="0"
-                placeholderTextColor="#464554"
-              />
+          <View style={{ marginBottom: 20 }}>
+            <View ref={amountRef} collapsable={false}>
+              <Pressable
+                style={[s.amountCard, { marginBottom: 0 }]}
+                onPress={() => amountInputRef.current?.focus()}
+              >
+                <Text style={s.amountLabel}>AMOUNT</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center' }}>
+                  <Text style={s.amountRs}>₨</Text>
+                  <TextInput
+                    ref={amountInputRef}
+                    style={s.amountInput}
+                    value={amount}
+                    onChangeText={v => { setAmount(v); setAmountError(false); }}
+                    keyboardType="numeric"
+                    placeholder="0"
+                    placeholderTextColor="#464554"
+                  />
+                </View>
+                <View style={[s.amountLine, amount && { backgroundColor: C.primary }]} />
+                {amountError && (
+                  <Text style={s.errorTxt}>Please enter an amount</Text>
+                )}
+              </Pressable>
             </View>
-            <View style={[s.amountLine, amount && { backgroundColor: C.primary }]} />
-            {amountError && (
-              <Text style={s.errorTxt}>Please enter an amount</Text>
-            )}
           </View>
 
           {/* Category */}
           <Text style={s.fieldLabel}>CATEGORY</Text>
-          <View style={s.catWrap}>
-            {cats.map(c => (
-              <TouchableOpacity
-                key={c.label}
-                style={[s.catChip, cat === c.label && s.catChipActive]}
-                onPress={() => setCat(c.label)}
-              >
-                <MaterialCommunityIcons name={c.icon} size={18} color={cat === c.label ? '#d6e5ff' : '#c7c4d7'} />
-                <Text style={[s.catChipTxt, cat === c.label && s.catChipTxtActive]}>
-                  {c.label}
-                </Text>
-              </TouchableOpacity>
-            ))}
+          <View style={{ marginBottom: 16 }}>
+            <View ref={categoryRef} collapsable={false} style={[s.catWrap, { marginBottom: 0 }]}>
+              {cats.map(c => (
+                <TouchableOpacity
+                  key={c.label}
+                  style={[s.catChip, cat === c.label && s.catChipActive]}
+                  onPress={() => setCat(c.label)}
+                >
+                  <MaterialCommunityIcons name={c.icon} size={18} color={cat === c.label ? '#d6e5ff' : '#c7c4d7'} />
+                  <Text style={[s.catChipTxt, cat === c.label && s.catChipTxtActive]}>
+                    {c.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
           </View>
 
           {/* Date */}
           <Text style={s.fieldLabel}>DATE</Text>
-          <TouchableOpacity style={s.dateBtn} onPress={() => setShowPicker(true)}>
-            <Feather name="calendar" size={18} color={C.textDim} />
-            <Text style={s.dateTxt}>{formatDateDisplay(date)}</Text>
-            <Feather name="chevron-right" size={18} color={C.textDim} style={{ marginLeft: 'auto' }} />
-          </TouchableOpacity>
+          <View style={{ marginBottom: 12 }}>
+            <View ref={dateRef} collapsable={false}>
+              <TouchableOpacity style={[s.dateBtn, { marginBottom: 0 }]} onPress={() => setShowPicker(true)}>
+                <Feather name="calendar" size={18} color={C.textDim} />
+                <Text style={s.dateTxt}>{formatDateDisplay(date)}</Text>
+                <Feather name="chevron-right" size={18} color={C.textDim} style={{ marginLeft: 'auto' }} />
+              </TouchableOpacity>
+            </View>
+          </View>
 
           <DatePickerModal
             visible={showPicker}
@@ -392,7 +490,7 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
           />
 
           {/* Note */}
-          <View style={s.noteCard}>
+          <View ref={noteRef} collapsable={false} style={s.noteCard}>
             <Feather name="edit-3" size={18} color={C.textDim} />
             <TextInput
               style={s.noteInput}
@@ -459,6 +557,26 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
         )}
 
       </KeyboardAvoidingView>
+
+      <CloudBackupPromptModal
+        visible={showCloudPrompt}
+        onGoogleSignIn={async () => {
+          await signInWithGoogle();
+          await AsyncStorage.removeItem('rt_cloud_backup_declined').catch(() => {});
+          DeviceEventEmitter.emit('CLOUD_PROMPT_STATE_CHANGED', { declined: false });
+          setShowCloudPrompt(false);
+        }}
+        onEmailSignIn={() => {
+          setShowCloudPrompt(false);
+          setShowSuccess(false);
+          navigation.navigate('Profile', { openCloudAuth: true });
+        }}
+        onDecline={async () => {
+          await AsyncStorage.setItem('rt_cloud_backup_declined', 'true').catch(() => {});
+          DeviceEventEmitter.emit('CLOUD_PROMPT_STATE_CHANGED', { declined: true });
+          setShowCloudPrompt(false);
+        }}
+      />
     </View>
     </TouchableWithoutFeedback>
   );

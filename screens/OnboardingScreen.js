@@ -6,11 +6,12 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { trackEvent } from '../services/analytics';
+import { trackEvent, syncAnalyticsProfileProperties } from '../services/analytics';
 import { Feather, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useProfile } from '../context/ProfileContext';
 import { useAuth } from '../context/AuthContext';
-import ProfileAvatar, { GENDER_OPTIONS } from '../components/Avatar';
+import { syncProfileUpsert } from '../services/cloudSync';
+import ProfileAvatar, { GENDER_OPTIONS, isPresetAvatar } from '../components/Avatar';
 import AvatarPickerModal from '../components/AvatarPickerModal';
 const W = Dimensions.get('window').width;
 const H = Dimensions.get('window').height;
@@ -60,14 +61,15 @@ function ProgressDots({ total, current }) {
 
 export default function OnboardingScreen({ onDone }) {
   const { setProfile, pickImage, selectAvatar, clearProfileImage, profileImage } = useProfile();
-  const { signInWithGoogle, signInWithEmail } = useAuth();
+  const { uid, signInWithGoogle, signInWithEmail } = useAuth();
   const [step, setStep]       = useState(0);
   const [name, setName]       = useState('');
-  const [gender, setGender]   = useState('prefer_not_to_say');
+  const [gender, setGender]   = useState('');
   const [showAvatarModal, setShowAvatarModal] = useState(false);
   const [showRestoreAuth, setShowRestoreAuth] = useState(false);
   const [restoreEmail, setRestoreEmail] = useState('');
   const [restorePassword, setRestorePassword] = useState('');
+  const [showRestorePassword, setShowRestorePassword] = useState(false);
   const [restoreLoading, setRestoreLoading] = useState(false);
   const [restoreErr, setRestoreErr] = useState('');
   
@@ -113,19 +115,27 @@ export default function OnboardingScreen({ onDone }) {
   const finish = async () => {
     let finalPlatforms = platforms.filter(p => p !== 'Other');
     if (platforms.includes('Other') && platformName.trim()) {
-      finalPlatforms.push(platformName.trim());
+      finalPlatforms.push(platformName.trim().slice(0, 30));
     }
 
-    await AsyncStorage.setItem('rt_profile', JSON.stringify({
-      name,
+    const profilePayload = {
+      name: name.trim(),
       vehicle,
       platforms: finalPlatforms,
-      gender,
-    }));
-    setProfile({ name, vehicle, platforms: finalPlatforms, gender });
+      ...(gender ? { gender } : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    await AsyncStorage.setItem('rt_profile', JSON.stringify(profilePayload));
+    setProfile(profilePayload);
+    if (uid) {
+      syncProfileUpsert(uid, profilePayload, profileImage).catch(() => {});
+    }
+    syncAnalyticsProfileProperties(profilePayload).catch(() => {});
     trackEvent('onboarding_completed', {
       vehicle,
+      gender: gender || 'unset',
       platforms_count: finalPlatforms.length,
+      platforms: finalPlatforms.join(',').slice(0, 100) || 'none',
     });
     fadeTransition(4);
   };
@@ -175,6 +185,7 @@ export default function OnboardingScreen({ onDone }) {
     setRestoreLoading(true);
     try {
       await signInWithEmail(restoreEmail, restorePassword);
+      Keyboard.dismiss();
       setShowRestoreAuth(false);
     } catch (e) {
       setRestoreErr(e?.message || 'Sign-in failed.');
@@ -230,6 +241,7 @@ export default function OnboardingScreen({ onDone }) {
                 onPress={() => {
                   setRestoreEmail('');
                   setRestorePassword('');
+                  setShowRestorePassword(false);
                   setRestoreErr('');
                   setShowRestoreAuth(true);
                 }}
@@ -317,7 +329,13 @@ export default function OnboardingScreen({ onDone }) {
                       key={opt.key}
                       style={[s.genderChip, selected && s.genderChipActive]}
                       activeOpacity={0.82}
-                      onPress={() => setGender(opt.key)}
+                      onPress={() => {
+                        const nextGender = gender === opt.key ? '' : opt.key;
+                        if (nextGender !== gender && isPresetAvatar(profileImage)) {
+                          clearProfileImage();
+                        }
+                        setGender(nextGender);
+                      }}
                     >
                       <MaterialCommunityIcons
                         name={opt.icon}
@@ -561,7 +579,7 @@ export default function OnboardingScreen({ onDone }) {
       <AvatarPickerModal
         visible={showAvatarModal}
         currentSource={profileImage}
-        defaultCategory={gender}
+        defaultCategory={gender || undefined}
         onClose={() => setShowAvatarModal(false)}
         onSelectAvatar={(id) => selectAvatar(id)}
         onPickGallery={async () => await pickImage()}
@@ -601,19 +619,36 @@ export default function OnboardingScreen({ onDone }) {
               keyboardType="email-address"
               autoCapitalize="none"
               autoCorrect={false}
+              autoComplete="email"
+              textContentType="emailAddress"
+              importantForAutofill="yes"
               editable={!restoreLoading}
             />
-            <TextInput
-              style={s.restoreModalInput}
-              value={restorePassword}
-              onChangeText={setRestorePassword}
-              placeholder="Password"
-              placeholderTextColor={C.textDim}
-              secureTextEntry
-              autoCapitalize="none"
-              editable={!restoreLoading}
-              onSubmitEditing={handleRestoreEmail}
-            />
+            <View style={s.restorePasswordWrap}>
+              <TextInput
+                style={s.restorePasswordField}
+                value={restorePassword}
+                onChangeText={setRestorePassword}
+                placeholder="Password"
+                placeholderTextColor={C.textDim}
+                secureTextEntry={!showRestorePassword}
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="current-password"
+                textContentType="password"
+                importantForAutofill="yes"
+                editable={!restoreLoading}
+                onSubmitEditing={handleRestoreEmail}
+              />
+              <TouchableOpacity
+                style={s.restorePasswordEye}
+                onPress={() => setShowRestorePassword((v) => !v)}
+                hitSlop={10}
+                disabled={restoreLoading}
+              >
+                <Feather name={showRestorePassword ? 'eye-off' : 'eye'} size={18} color={C.textDim} />
+              </TouchableOpacity>
+            </View>
 
             {restoreErr ? (
               <Text style={{ color: '#ffb4ab', fontSize: 12, marginBottom: 10 }}>{restoreErr}</Text>
@@ -696,6 +731,26 @@ const s = StyleSheet.create({
     marginBottom: 10,
     borderWidth: 1,
     borderColor: C.border,
+  },
+  restorePasswordWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: C.bg,
+    borderRadius: 12,
+    paddingLeft: 14,
+    paddingRight: 8,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: C.border,
+  },
+  restorePasswordField: {
+    flex: 1,
+    fontSize: 15,
+    color: C.text,
+    paddingVertical: 12,
+  },
+  restorePasswordEye: {
+    padding: 6,
   },
   restoreModalBtn: {
     borderRadius: 12,

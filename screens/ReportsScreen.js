@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, ScrollView, StyleSheet, TouchableOpacity, Animated, Dimensions, Easing, AccessibilityInfo } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, TouchableOpacity, Animated, Dimensions, Easing, AccessibilityInfo, DeviceEventEmitter } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
@@ -881,6 +881,19 @@ export default function ReportsScreen({ route, navigation }) {
       if (loadingTimer.current) clearTimeout(loadingTimer.current);
     };
   }, [hasLoadedOnce]));
+
+  useEffect(() => {
+    const sub = DeviceEventEmitter.addListener('CLOUD_DATA_SYNCED', ({ entries: syncedEntries }) => {
+      if (Array.isArray(syncedEntries)) {
+        setEntries(syncedEntries);
+      } else {
+        AsyncStorage.getItem('rt_entries')
+          .then((stored) => setEntries(stored ? JSON.parse(stored) : []))
+          .catch(() => {});
+      }
+    });
+    return () => sub.remove();
+  }, []);
 
   useEffect(() => {
     if (entriesLoading) {

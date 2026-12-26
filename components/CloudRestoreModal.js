@@ -42,6 +42,7 @@ export default function CloudRestoreModal() {
           <Text style={s.sub}>
             We found an existing RideXpense backup on{' '}
             <Text style={{ color: C.textPrimary, fontWeight: '600' }}>{email || 'your account'}</Text>.
+            {' '}Restoring merges it with any rides already on this phone without overwriting them.
           </Text>
 
           <View style={s.summaryBox}>
