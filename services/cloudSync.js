@@ -3,6 +3,7 @@ import { DeviceEventEmitter } from 'react-native';
 import Constants from 'expo-constants';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { normalizeAvatarUri } from '../components/Avatar';
+import { getEntriesCached, saveEntriesCached } from './entriesStore';
 
 const IS_EXPO_GO = Constants.appOwnership === 'expo' || Constants.executionEnvironment === 'storeClient';
 const LAST_SYNC_KEY = 'rt_cloud_last_sync';
@@ -675,8 +676,7 @@ export async function syncAllWithCloud(uid, { isRestore = false, email = null } 
   }
 
   // 1. Sync Entries (union merge by entry.id + updatedAt conflict resolution)
-  const localRaw = await AsyncStorage.getItem('rt_entries');
-  const localEntries = safeParseEntries(localRaw);
+  const localEntries = await getEntriesCached();
   const localMap = new Map();
   for (const item of localEntries) {
     if (!pendingDeletedIds.has(item.id)) {
@@ -790,7 +790,7 @@ export async function syncAllWithCloud(uid, { isRestore = false, email = null } 
   const mergedEntries = Array.from(localMap.values());
   const localCountChanged = mergedEntries.length !== localEntries.length;
   if (downloadedCount > 0 || updatedFromRemoteCount > 0 || localCountChanged || isRestore) {
-    await AsyncStorage.setItem('rt_entries', JSON.stringify(mergedEntries));
+    await saveEntriesCached(mergedEntries);
   }
 
   // 2. Sync Profile (name, vehicle, gender, platforms, avatarId / photoData, updatedAt)

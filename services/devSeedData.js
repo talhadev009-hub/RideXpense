@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { safeParseEntries } from './cloudSync';
+import { getEntriesCached, saveEntriesCached } from './entriesStore';
 
 export const DEV_ENTRY_PREFIX = 'dev_seed_';
 
@@ -152,13 +152,12 @@ export function generateDummyEntries({ vehicle = 'car', multiVehicle = false, mo
  * Replaces any previous `dev_seed_` entries while preserving real user entries.
  */
 export async function seedDummyData({ vehicle = 'car', multiVehicle = false, months = 6 } = {}) {
-  const raw = await AsyncStorage.getItem('rt_entries');
-  const existing = safeParseEntries(raw);
+  const existing = await getEntriesCached();
   const realEntries = existing.filter((e) => !String(e?.id || '').startsWith(DEV_ENTRY_PREFIX));
   const dummyEntries = generateDummyEntries({ vehicle, multiVehicle, months });
   const merged = [...realEntries, ...dummyEntries];
 
-  await AsyncStorage.setItem('rt_entries', JSON.stringify(merged));
+  await saveEntriesCached(merged);
   if (multiVehicle) {
     await AsyncStorage.setItem('rt_vehicle_changed', 'true');
   }
@@ -175,12 +174,11 @@ export async function seedDummyData({ vehicle = 'car', multiVehicle = false, mon
  * Removes only `dev_seed_` entries from AsyncStorage (`rt_entries`), keeping real entries intact.
  */
 export async function clearDummyData() {
-  const raw = await AsyncStorage.getItem('rt_entries');
-  const existing = safeParseEntries(raw);
+  const existing = await getEntriesCached();
   const remaining = existing.filter((e) => !String(e?.id || '').startsWith(DEV_ENTRY_PREFIX));
   const removedCount = existing.length - remaining.length;
 
-  await AsyncStorage.setItem('rt_entries', JSON.stringify(remaining));
+  await saveEntriesCached(remaining);
   return {
     removedCount,
     totalCount: remaining.length,

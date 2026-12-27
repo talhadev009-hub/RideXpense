@@ -2,12 +2,12 @@ import React, { createContext, useContext, useState, useEffect, useRef, useCallb
 import { DeviceEventEmitter } from 'react-native';
 import { useAuth } from './AuthContext';
 import {
-  safeParseEntries,
   safeParseJson,
   syncEntriesBatchUpsert,
   syncProfileUpsert,
   syncSettingsUpsert,
 } from '../services/cloudSync';
+import { getEntriesCached, saveEntriesCached } from '../services/entriesStore';
 import { syncAnalyticsProfileProperties } from '../services/analytics';
 import { makeAvatarUri, isPresetAvatar, normalizeAvatarUri } from '../components/Avatar';
 import * as ImageManipulator from 'expo-image-manipulator';
@@ -216,9 +216,8 @@ export function ProfileProvider({ children }) {
       // Attribute any previously untagged entries to the vehicle used before switching
       const newlyTaggedForCloud = [];
       try {
-        const rawEntries = await AsyncStorage.getItem('rt_entries');
-        if (rawEntries) {
-          const parsed = safeParseEntries(rawEntries);
+        const parsed = await getEntriesCached();
+        if (parsed.length > 0) {
           let mutated = false;
           const nowIso = new Date().toISOString();
           const tagged = parsed.map((item) => {
@@ -231,7 +230,7 @@ export function ProfileProvider({ children }) {
             return item;
           });
           if (mutated) {
-            await AsyncStorage.setItem('rt_entries', JSON.stringify(tagged));
+            await saveEntriesCached(tagged);
           }
         }
       } catch {

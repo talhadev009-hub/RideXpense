@@ -13,7 +13,8 @@ import { useProfile } from '../context/ProfileContext';
 import { useAuth } from '../context/AuthContext';
 import { useTutorial } from '../context/TutorialContext';
 import { useNotifications } from '../context/NotificationContext';
-import { syncEntryUpsert, safeParseEntries } from '../services/cloudSync';
+import { syncEntryUpsert } from '../services/cloudSync';
+import { getEntriesCached, saveEntriesCached } from '../services/entriesStore';
 import { trackEvent, getAmountBucket } from '../services/analytics';
 import { useFocusEffect } from '@react-navigation/native';
 
@@ -279,8 +280,7 @@ export default function AddEntryScreen({ navigation, route }) {
     const amt = parseFloat(amount);
 if (!amt || amt <= 0) { setAmountError(true); return; }
     try {
-      const existing = await AsyncStorage.getItem('rt_entries');
-      const entries  = safeParseEntries(existing);
+      const entries = await getEntriesCached();
 
       if (editingId) {
         // Preserve the permanent unique ID and vehicle tag during edits
@@ -297,7 +297,7 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
         const nextEntries = entries.map((item) =>
           String(item.id) === String(editingId) ? updatedEntry : item
         );
-        await AsyncStorage.setItem('rt_entries', JSON.stringify(nextEntries));
+        await saveEntriesCached(nextEntries);
         if (uid) {
           syncEntryUpsert(uid, updatedEntry).catch(() => {});
         }
@@ -327,8 +327,8 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
         vehicle,
         updatedAt: new Date().toISOString(),
       };
-      entries.push(newEntry);
-      await AsyncStorage.setItem('rt_entries', JSON.stringify(entries));
+      const nextEntries = [...entries, newEntry];
+      await saveEntriesCached(nextEntries);
       if (uid) {
         syncEntryUpsert(uid, newEntry).catch(() => {});
       }
@@ -338,13 +338,13 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
         vehicle,
         amount_bucket: getAmountBucket(amt),
       });
-      await refreshNotifications(entries, { reason: 'data-change' });
+      await refreshNotifications(nextEntries, { reason: 'data-change' });
       setAmount(''); setNote('');
       showToast('Entry saved successfully!');
       setShowSuccess(true);
 
       // After tutorial is complete, show a one-time Cloud Backup prompt for active users (once real entries exist)
-      const realEntryCount = entries.filter((e) => !String(e?.id || '').startsWith('dev_seed_')).length;
+      const realEntryCount = nextEntries.filter((e) => !String(e?.id || '').startsWith('dev_seed_')).length;
       if (!user && !tutorialActive && realEntryCount >= 1) {
         try {
           const [tutorialDone, promptDone] = await Promise.all([

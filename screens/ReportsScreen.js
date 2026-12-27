@@ -7,6 +7,7 @@ import Svg, { Path, Circle, Line, Text as SvgText, Rect } from 'react-native-svg
 import { Feather } from '@expo/vector-icons';
 import ProfileHeader from '../components/ProfileHeader';
 import { getCategoryColor } from '../utils/colors';
+import { getEntriesCached } from '../services/entriesStore';
 
 const W = Dimensions.get('window').width;
 
@@ -858,9 +859,9 @@ export default function ReportsScreen({ route, navigation }) {
 
     (async () => {
       try {
-        const stored = await AsyncStorage.getItem('rt_entries');
+        const list = await getEntriesCached();
         if (!active) return;
-        setEntries(stored ? JSON.parse(stored) : []);
+        setEntries((prev) => (prev === list ? prev : list));
       } catch {
         if (!active) return;
         setEntries([]);
@@ -883,16 +884,20 @@ export default function ReportsScreen({ route, navigation }) {
   }, [hasLoadedOnce]));
 
   useEffect(() => {
-    const sub = DeviceEventEmitter.addListener('CLOUD_DATA_SYNCED', ({ entries: syncedEntries }) => {
+    const syncSub = DeviceEventEmitter.addListener('CLOUD_DATA_SYNCED', ({ entries: syncedEntries }) => {
       if (Array.isArray(syncedEntries)) {
         setEntries(syncedEntries);
       } else {
-        AsyncStorage.getItem('rt_entries')
-          .then((stored) => setEntries(stored ? JSON.parse(stored) : []))
-          .catch(() => {});
+        getEntriesCached().then((list) => setEntries((prev) => (prev === list ? prev : list))).catch(() => {});
       }
     });
-    return () => sub.remove();
+    const entriesSub = DeviceEventEmitter.addListener('ENTRIES_UPDATED', (nextList) => {
+      if (Array.isArray(nextList)) setEntries(nextList);
+    });
+    return () => {
+      syncSub.remove();
+      entriesSub.remove();
+    };
   }, []);
 
   useEffect(() => {

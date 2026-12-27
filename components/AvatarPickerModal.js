@@ -98,7 +98,7 @@ export default function AvatarPickerModal({
               }}
             >
               <Feather name="trash-2" size={15} color={C.error} />
-              <Text style={s.removeBtnText}>Use Initials Instead</Text>
+              <Text style={s.removeBtnText}>Use Default</Text>
             </TouchableOpacity>
           ) : null}
         </Pressable>

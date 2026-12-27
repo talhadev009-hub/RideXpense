@@ -25,7 +25,7 @@ import { captureRef } from 'react-native-view-shot';
 import { Feather } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { trackEvent } from '../services/analytics';
-import { safeParseEntries } from '../services/cloudSync';
+import { getEntriesCached } from '../services/entriesStore';
 import { useAuth } from '../context/AuthContext';
 import {
   consumeExportQuota,
@@ -1346,10 +1346,10 @@ export default function ExportScreen({ navigation, route }) {
 
     InteractionManager.runAfterInteractions(() => {
       if (!active) return;
-      AsyncStorage.getItem('rt_entries')
-        .then((stored) => {
+      getEntriesCached()
+        .then((list) => {
           if (!active) return;
-          setEntries(safeParseEntries(stored));
+          setEntries((prev) => (prev === list ? prev : list));
         })
         .catch(() => {
           if (!active) return;
@@ -1369,16 +1369,20 @@ export default function ExportScreen({ navigation, route }) {
   }, []));
 
   useEffect(() => {
-    const sub = DeviceEventEmitter.addListener('CLOUD_DATA_SYNCED', ({ entries: syncedEntries }) => {
+    const syncSub = DeviceEventEmitter.addListener('CLOUD_DATA_SYNCED', ({ entries: syncedEntries }) => {
       if (Array.isArray(syncedEntries)) {
         setEntries(syncedEntries);
       } else {
-        AsyncStorage.getItem('rt_entries')
-          .then((stored) => setEntries(safeParseEntries(stored)))
-          .catch(() => {});
+        getEntriesCached().then((list) => setEntries((prev) => (prev === list ? prev : list))).catch(() => {});
       }
     });
-    return () => sub.remove();
+    const entriesSub = DeviceEventEmitter.addListener('ENTRIES_UPDATED', (nextList) => {
+      if (Array.isArray(nextList)) setEntries(nextList);
+    });
+    return () => {
+      syncSub.remove();
+      entriesSub.remove();
+    };
   }, []);
 
   const report = useMemo(() => buildReport(entries, month, year), [entries, month, year]);

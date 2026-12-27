@@ -1,10 +1,9 @@
-import React, { useState, useCallback, useContext, useEffect, useRef } from 'react';
+import React, { useState, useCallback, useContext, useEffect, useRef, useMemo } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity,
   StyleSheet, Modal, Pressable, Animated, FlatList, DeviceEventEmitter
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect, useRoute } from '@react-navigation/native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { MonthContext } from '../context/MonthContext';
@@ -12,6 +11,7 @@ import { useAuth } from '../context/AuthContext';
 import { useProfile } from '../context/ProfileContext';
 import { useNotifications } from '../context/NotificationContext';
 import { syncEntryDelete } from '../services/cloudSync';
+import { getEntriesCached, saveEntriesCached } from '../services/entriesStore';
 import { trackEvent } from '../services/analytics';
 import { getMonthlyEntries } from '../utils/analytics';
 import ProfileHeader from '../components/ProfileHeader';
@@ -76,6 +76,57 @@ function smartDate(dateStr, entryId) {
   return `${entryDate.toLocaleString('en',{weekday:'short'})} ${entryDate.getDate()}, ${timeStr}`;
 }
 
+const HistoryEntryRow = React.memo(function HistoryEntryRow({ item, hasChangedVehicle, onEdit, onDelete }) {
+  const isInc = item.type === 'income';
+  const accentColor = isInc ? C.tertiary : C.error;
+  return (
+    <TouchableOpacity
+      style={s.entryCard}
+      activeOpacity={0.82}
+      onPress={() => onEdit(item)}
+    >
+      <View style={[s.iconWrap, { backgroundColor: isInc ? `${C.tertiary}25` : `${C.error}25` }]}>
+        <MaterialCommunityIcons
+          name={CAT_ICONS[item.category] || 'dots-horizontal'}
+          size={22}
+          color={accentColor}
+        />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text style={s.entryTitle}>{item.note || item.category}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
+          <Text style={[s.entrySub, { marginTop: 0 }]}>{smartDate(item.date, item.id)}</Text>
+          {hasChangedVehicle && (item.vehicle === 'car' || item.vehicle === 'bike') ? (
+            <View style={s.vehicleBadge}>
+              <MaterialCommunityIcons
+                name={item.vehicle === 'bike' ? 'motorbike' : 'car'}
+                size={11}
+                color={C.primary}
+              />
+              <Text style={s.vehicleBadgeTxt}>
+                {item.vehicle === 'bike' ? 'Bike' : 'Car'}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+      </View>
+      <View style={{ alignItems: 'flex-end', gap: 6 }}>
+        <Text style={[s.entryAmt, { color: accentColor }]}>
+          {isInc ? '' : '-'}Rs {Math.round(item.amount).toLocaleString('en')}
+        </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          <TouchableOpacity onPress={() => onEdit(item)} hitSlop={8}>
+            <Ionicons name="create-outline" size={16} color={C.primary} />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => onDelete(item.id)} hitSlop={8}>
+            <Ionicons name="close" size={16} color={C.textDim} />
+          </TouchableOpacity>
+        </View>
+      </View>
+    </TouchableOpacity>
+  );
+});
+
 export default function HistoryScreen({ navigation }) {
   const insets = useSafeAreaInsets();
   const now = new Date();
@@ -123,9 +174,9 @@ export default function HistoryScreen({ navigation }) {
 
   const load = useCallback(async () => {
     try {
-      const data = await AsyncStorage.getItem('rt_entries');
-      setEntries(data ? JSON.parse(data) : []);
-    } catch (e) {
+      const list = await getEntriesCached();
+      setEntries((prev) => (prev === list ? prev : list));
+    } catch {
       setEntries([]);
     }
   }, []);
@@ -139,10 +190,17 @@ export default function HistoryScreen({ navigation }) {
   }, [load]));
 
   useEffect(() => {
-    const sub = DeviceEventEmitter.addListener('CLOUD_DATA_SYNCED', () => {
-      load();
+    const syncSub = DeviceEventEmitter.addListener('CLOUD_DATA_SYNCED', ({ entries: synced }) => {
+      if (Array.isArray(synced)) setEntries(synced);
+      else load();
     });
-    return () => sub.remove();
+    const entriesSub = DeviceEventEmitter.addListener('ENTRIES_UPDATED', (nextList) => {
+      if (Array.isArray(nextList)) setEntries(nextList);
+    });
+    return () => {
+      syncSub.remove();
+      entriesSub.remove();
+    };
   }, [load]);
 
   useEffect(() => {
@@ -208,10 +266,14 @@ export default function HistoryScreen({ navigation }) {
     setShowMonthModal(false);
   };
 
-  const del = (id) => {
+  const del = useCallback((id) => {
     setPendingDeleteId(id);
     setShowDeleteModal(true);
-  };
+  }, []);
+
+  const handleEditEntry = useCallback((entry) => {
+    navigation.navigate('Add', { editEntry: entry });
+  }, [navigation]);
 
   const closeDeleteModal = () => {
     setShowDeleteModal(false);
@@ -222,7 +284,7 @@ export default function HistoryScreen({ navigation }) {
     if (pendingDeleteId === null) return;
     const deletedId = pendingDeleteId;
     const updated = entries.filter(e => String(e.id) !== String(deletedId));
-    await AsyncStorage.setItem('rt_entries', JSON.stringify(updated));
+    await saveEntriesCached(updated);
     if (uid) {
       syncEntryDelete(uid, deletedId).catch(() => {});
     }
@@ -233,17 +295,34 @@ export default function HistoryScreen({ navigation }) {
     showToast('Entry deleted successfully!');
   };
 
-  const monthlyEntries = getMonthlyEntries(entries, localMonth, localYear);
-  const cur = (hasChangedVehicle && vehicleFilter !== 'all')
-    ? monthlyEntries.filter((e) => e.vehicle === vehicleFilter)
-    : monthlyEntries;
-  const sorted = [...cur].sort((a,b) => {
-    const dateDiff = new Date(b.date) - new Date(a.date);
-    if (dateDiff !== 0) return dateDiff;
-    return String(b.id).localeCompare(String(a.id));
-  });
-  const inc    = sumT(cur,'income');
-  const exp    = sumT(cur,'expense');
+  const { sorted, inc, exp } = useMemo(() => {
+    const monthlyEntries = getMonthlyEntries(entries, localMonth, localYear);
+    const cur = (hasChangedVehicle && vehicleFilter !== 'all')
+      ? monthlyEntries.filter((e) => e.vehicle === vehicleFilter)
+      : monthlyEntries;
+    const sortedList = [...cur].sort((a, b) => {
+      const dateCmp = String(b.date || '').localeCompare(String(a.date || ''));
+      if (dateCmp !== 0) return dateCmp;
+      return String(b.id).localeCompare(String(a.id));
+    });
+    return {
+      sorted: sortedList,
+      inc: sumT(cur, 'income'),
+      exp: sumT(cur, 'expense'),
+    };
+  }, [entries, localMonth, localYear, hasChangedVehicle, vehicleFilter]);
+
+  const renderEntryItem = useCallback(
+    ({ item }) => (
+      <HistoryEntryRow
+        item={item}
+        hasChangedVehicle={hasChangedVehicle}
+        onEdit={handleEditEntry}
+        onDelete={del}
+      />
+    ),
+    [hasChangedVehicle, handleEditEntry, del]
+  );
   return (
     <View style={{ flex:1, backgroundColor:C.bg, paddingTop: insets.top }}>
       <Animated.View style={[s.toast, { opacity: toastOpacity }]} pointerEvents="none">
@@ -259,6 +338,8 @@ export default function HistoryScreen({ navigation }) {
         contentContainerStyle={{ paddingHorizontal:16, paddingBottom:80 }}
         showsVerticalScrollIndicator={false}
         initialNumToRender={10}
+        maxToRenderPerBatch={10}
+        updateCellsBatchingPeriod={50}
         windowSize={5}
         removeClippedSubviews={true}
         ListHeaderComponent={
@@ -340,55 +421,7 @@ export default function HistoryScreen({ navigation }) {
             <Text style={s.emptyText}>No entries this month</Text>
           </View>
         }
-        renderItem={({ item: e }) => {
-          const isInc = e.type==='income';
-          return (
-            <TouchableOpacity
-              style={s.entryCard}
-              activeOpacity={0.82}
-              onPress={() => navigation.navigate('Add', { editEntry: e })}
-            >
-              <View style={[s.iconWrap, { backgroundColor: isInc ? `${C.tertiary}25` : `${C.error}25` }]}>
-                <MaterialCommunityIcons
-                  name={CAT_ICONS[e.category] || 'dots-horizontal'}
-                  size={22}
-                  color={isInc ? C.tertiary : C.error}
-                />
-              </View>
-              <View style={{ flex:1 }}>
-                <Text style={s.entryTitle}>{e.note || e.category}</Text>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
-                  <Text style={[s.entrySub, { marginTop: 0 }]}>{smartDate(e.date, e.id)}</Text>
-                  {hasChangedVehicle && (e.vehicle === 'car' || e.vehicle === 'bike') ? (
-                    <View style={s.vehicleBadge}>
-                      <MaterialCommunityIcons
-                        name={e.vehicle === 'bike' ? 'motorbike' : 'car'}
-                        size={11}
-                        color={C.primary}
-                      />
-                      <Text style={s.vehicleBadgeTxt}>
-                        {e.vehicle === 'bike' ? 'Bike' : 'Car'}
-                      </Text>
-                    </View>
-                  ) : null}
-                </View>
-              </View>
-              <View style={{ alignItems:'flex-end', gap:6 }}>
-                <Text style={[s.entryAmt, { color: isInc ? C.tertiary : C.error }]}>
-                  {isInc ? '' : '-'}Rs {Math.round(e.amount).toLocaleString('en')}
-                </Text>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                  <TouchableOpacity onPress={() => navigation.navigate('Add', { editEntry: e })} hitSlop={8}>
-                    <Ionicons name="create-outline" size={16} color={C.primary} />
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={() => del(e.id)} hitSlop={8}>
-                    <Ionicons name="close" size={16} color={C.textDim} />
-                  </TouchableOpacity>
-                </View>
-              </View>
-            </TouchableOpacity>
-          );
-        }}
+        renderItem={renderEntryItem}
       />
 
       {/* Month Picker Modal */}

@@ -14,6 +14,7 @@ import {
   getCategoryBreakdown,
 } from '../utils/analytics';
 import { formatK } from '../utils/format';
+import { getEntriesCached } from '../services/entriesStore';
 import { MonthContext } from '../context/MonthContext';
 import { useProfile } from '../context/ProfileContext';
 import { useNotifications } from '../context/NotificationContext';
@@ -94,7 +95,7 @@ function smartDate(dateStr, entryId) {
   return `${entryDate.toLocaleString('en', { weekday: 'short' })} ${entryDate.getDate()}, ${timeStr}`;
 }
 
-function DonutChart({ data, total, label, totalLabel, size = 130, onPressCenter }) {
+const DonutChart = React.memo(function DonutChart({ data, total, label, totalLabel, size = 130, onPressCenter }) {
   const strokeW = size > 150 ? 18 : 14;
   const radius = (size / 2) - strokeW;
   const circumference = 2 * Math.PI * radius;
@@ -149,6 +150,12 @@ function DonutChart({ data, total, label, totalLabel, size = 130, onPressCenter 
       </TouchableOpacity>
     </View>
   );
+});
+
+function getTodayYmd() {
+  const d = new Date();
+  const padTwo = (n) => n.toString().padStart(2, '0');
+  return `${d.getFullYear()}-${padTwo(d.getMonth() + 1)}-${padTwo(d.getDate())}`;
 }
 
 export default function DashboardScreen({ navigation }) {
@@ -159,7 +166,9 @@ export default function DashboardScreen({ navigation }) {
   const { osPermission, requestOSPermission } = useNotifications();
   const { active: tutorialActive, checked: tutorialChecked, currentStep, startTutorial, registerTarget } = useTutorial();
   const [entries, setEntries] = useState([]);
+  const [todayKey, setTodayKey] = useState(getTodayYmd);
   const [showMonthModal, setShowMonthModal] = useState(false);
+  const openMonthModal = useCallback(() => setShowMonthModal(true), []);
   const scrollRef = useRef(null);
   const todayCardRef = useRef(null);
   const incomeCardRef = useRef(null);
@@ -214,18 +223,30 @@ export default function DashboardScreen({ navigation }) {
 
   const load = useCallback(async () => {
     try {
-      const data = await AsyncStorage.getItem('rt_entries');
-      setEntries(data ? JSON.parse(data) : []);
-    } catch (e) { setEntries([]); }
+      const list = await getEntriesCached();
+      setEntries((prev) => (prev === list ? prev : list));
+    } catch {
+      setEntries([]);
+    }
   }, []);
 
-  useFocusEffect(useCallback(() => { load(); }, [load]));
+  useFocusEffect(useCallback(() => {
+    setTodayKey(getTodayYmd());
+    load();
+  }, [load]));
 
   React.useEffect(() => {
-    const sub = DeviceEventEmitter.addListener('CLOUD_DATA_SYNCED', () => {
-      load();
+    const syncSub = DeviceEventEmitter.addListener('CLOUD_DATA_SYNCED', ({ entries: synced }) => {
+      if (Array.isArray(synced)) setEntries(synced);
+      else load();
     });
-    return () => sub.remove();
+    const entriesSub = DeviceEventEmitter.addListener('ENTRIES_UPDATED', (nextList) => {
+      if (Array.isArray(nextList)) setEntries(nextList);
+    });
+    return () => {
+      syncSub.remove();
+      entriesSub.remove();
+    };
   }, [load]);
 
   const changeMonth = (d) => {
@@ -272,11 +293,20 @@ export default function DashboardScreen({ navigation }) {
     };
   }, [inc, exp, net, prevTotals, currentMonthEntries, prevMonthEntries]);
 
-  const padTwo = (n) => n.toString().padStart(2, '0');
-  const nowD = new Date();
-  const today = `${nowD.getFullYear()}-${padTwo(nowD.getMonth() + 1)}-${padTwo(nowD.getDate())}`;
-  const td = entries.filter(e => e?.date === today);
-  const tI = calculateTotals(td).income;
+  const { td, tI } = useMemo(() => {
+    const todayList = [];
+    let total = 0;
+    for (let i = 0; i < entries.length; i += 1) {
+      const e = entries[i];
+      if (e && e.date === todayKey) {
+        todayList.push(e);
+        if (e.type === 'income') {
+          total += Number(e.amount) || 0;
+        }
+      }
+    }
+    return { td: todayList, tI: total };
+  }, [entries, todayKey]);
 
   const { expensePieData, incomePieData, totalExpense, totalIncomeBreakdown } = useMemo(() => {
     const getBreakdown = (type) => currentMonthEntries
@@ -338,7 +368,7 @@ export default function DashboardScreen({ navigation }) {
     <View style={{ width: cw, alignItems: 'center' }}>
       <DonutChart
         data={data} total={total} label={type === 'expense' ? 'Expenses' : 'Income'} totalLabel={`Rs ${formatK(total)}`} size={220}
-        onPressCenter={() => setShowMonthModal(true)}
+        onPressCenter={openMonthModal}
       />
       {type === 'income' ? (
         <View style={{

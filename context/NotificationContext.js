@@ -5,6 +5,7 @@ import * as Notifications from 'expo-notifications';
 import { useAuth } from './AuthContext';
 import { useProfile } from './ProfileContext';
 import { syncSettingsUpsert } from '../services/cloudSync';
+import { getEntriesCached } from '../services/entriesStore';
 import {
   buildSystemNotification,
   createDefaultNotificationRuntime,
@@ -137,7 +138,7 @@ export function NotificationProvider({ children }) {
 
     const entries = Array.isArray(entriesOverride)
       ? entriesOverride
-      : parseStoredArray(await AsyncStorage.getItem('rt_entries'));
+      : await getEntriesCached();
 
     // Ensure firstSeenAt exists for the 14-day Cloud Backup reminder clock
     if (!firstSeenAtRef.current) {
@@ -421,11 +422,11 @@ export function NotificationProvider({ children }) {
 
     const hydrate = async () => {
       try {
-        const [storedSettings, storedNotifications, storedRuntime, storedEntries, storedFirstSeen] = await Promise.all([
+        const [storedSettings, storedNotifications, storedRuntime, nextEntries, storedFirstSeen] = await Promise.all([
           AsyncStorage.getItem(NOTIFICATION_STORAGE_KEYS.settings),
           AsyncStorage.getItem(NOTIFICATION_STORAGE_KEYS.items),
           AsyncStorage.getItem(NOTIFICATION_STORAGE_KEYS.runtime),
-          AsyncStorage.getItem('rt_entries'),
+          getEntriesCached(),
           AsyncStorage.getItem(NOTIFICATION_STORAGE_KEYS.firstSeenAt),
         ]);
         if (!mounted) return;
@@ -460,7 +461,6 @@ export function NotificationProvider({ children }) {
 
         const nextNotifications = parseStoredArray(storedNotifications);
         const nextRuntime = parseNotificationRuntime(storedRuntime);
-        const nextEntries = parseStoredArray(storedEntries);
         const includeInsights = shouldEvaluateInsights({
           runtime: nextRuntime,
           now: new Date(),

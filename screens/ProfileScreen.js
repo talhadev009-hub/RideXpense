@@ -1,5 +1,5 @@
 import React, { useState, useContext, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Modal, Pressable, TextInput, Alert, ActivityIndicator, ScrollView, Platform, DeviceEventEmitter, BackHandler, Keyboard, KeyboardAvoidingView } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Modal, Pressable, TextInput, Alert, ActivityIndicator, ScrollView, Platform, DeviceEventEmitter, BackHandler, Keyboard, KeyboardAvoidingView, InteractionManager } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Feather, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -10,6 +10,7 @@ import { MonthContext } from '../context/MonthContext';
 import ProfileAvatar, { GENDER_OPTIONS, getGenderLabel } from '../components/Avatar';
 import AvatarPickerModal from '../components/AvatarPickerModal';
 import { seedDummyData, clearDummyData } from '../services/devSeedData';
+import { invalidateEntriesCache } from '../services/entriesStore';
 
 const C = {
   bg: '#111319',
@@ -119,8 +120,14 @@ export default function ProfileScreen({ navigation, route }) {
   }, [navigation]);
 
   useEffect(() => {
-    if (route?.params?.openCloudAuth) {
-      if (!user) {
+    if (!route?.params?.openCloudAuth) return undefined;
+    navigation.setParams({ openCloudAuth: undefined });
+    if (user) return undefined;
+
+    // Wait for stack/tab screen transition animation to finish before opening the modal
+    let timer = null;
+    const task = InteractionManager.runAfterInteractions(() => {
+      timer = setTimeout(() => {
         setAuthMode('signin');
         setAuthFullName(profile?.name && profile.name !== 'Driver' ? profile.name : '');
         setAuthPhone(profile?.phone || '');
@@ -132,10 +139,14 @@ export default function ProfileScreen({ navigation, route }) {
         setShowAuthConfirmPassword(false);
         setAuthErr('');
         setShowAuthModal(true);
-      }
-      navigation.setParams({ openCloudAuth: undefined });
-    }
-  }, [route?.params?.openCloudAuth, user, navigation]);
+      }, 180);
+    });
+
+    return () => {
+      task?.cancel?.();
+      if (timer) clearTimeout(timer);
+    };
+  }, [route?.params?.openCloudAuth, user, navigation, profile?.name, profile?.phone, profile?.city]);
 
   const isValidName = tempName.trim().length > 0 && /[A-Za-z]/.test(tempName);
 
@@ -364,8 +375,9 @@ export default function ProfileScreen({ navigation, route }) {
         await signOut();
       }
 
-      // 1. Clear all AsyncStorage
+      // 1. Clear all AsyncStorage & invalidate in-memory entries cache
       await AsyncStorage.clear();
+      invalidateEntriesCache();
       await resetNotificationState();
 
       // 2. Reset profile context in memory without re-writing cleared storage or cloud settings
