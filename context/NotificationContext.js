@@ -92,6 +92,9 @@ export function NotificationProvider({ children }) {
   const runtimeRef = useRef(createDefaultNotificationRuntime());
   const settingsRef = useRef(DEFAULT_SETTINGS);
   const idleTimerRef = useRef(null);
+  const scheduleDebounceRef = useRef(null);
+  const pendingScheduleEntriesRef = useRef(null);
+  const lastAuthProfileKeyRef = useRef(null);
   const firstSeenAtRef = useRef(null);
   const uidRef = useRef(user?.uid || null);
   const osPermissionRef = useRef(osPermission);
@@ -104,6 +107,13 @@ export function NotificationProvider({ children }) {
   isSignedInRef.current = Boolean(user);
   profileNameRef.current = profile?.name || '';
   vehicleRef.current = profile?.vehicle || 'car';
+
+  useEffect(() => () => {
+    if (scheduleDebounceRef.current) {
+      clearTimeout(scheduleDebounceRef.current);
+      scheduleDebounceRef.current = null;
+    }
+  }, []);
 
   const persistSettings = useCallback(async (newSettings) => {
     await AsyncStorage.setItem(
@@ -132,6 +142,46 @@ export function NotificationProvider({ children }) {
     persistRuntime(nextRuntime).catch(() => {});
   }, [persistRuntime]);
 
+  const scheduleDebouncedPushSync = useCallback((entriesOverride, reason = 'data-change') => {
+    pendingScheduleEntriesRef.current = Array.isArray(entriesOverride) ? entriesOverride : null;
+
+    if (scheduleDebounceRef.current) {
+      clearTimeout(scheduleDebounceRef.current);
+    }
+
+    scheduleDebounceRef.current = setTimeout(async () => {
+      scheduleDebounceRef.current = null;
+      try {
+        const latestEntries = Array.isArray(pendingScheduleEntriesRef.current)
+          ? pendingScheduleEntriesRef.current
+          : await getEntriesCached();
+        pendingScheduleEntriesRef.current = null;
+
+        const latestCloudOptions = {
+          isSignedIn: isSignedInRef.current,
+          profileName: profileNameRef.current,
+          vehicle: vehicleRef.current,
+          firstSeenAt: firstSeenAtRef.current,
+        };
+
+        const syncedRuntime = await syncPushNotificationSchedules(
+          latestEntries,
+          settingsRef.current,
+          runtimeRef.current,
+          latestCloudOptions,
+          {
+            reason,
+            onStart: (pendingRt) => {
+              runtimeRef.current = pendingRt;
+              persistRuntime(pendingRt).catch(() => {});
+            },
+          },
+        );
+        commitRuntime(syncedRuntime);
+      } catch {}
+    }, 350);
+  }, [commitRuntime, persistRuntime]);
+
   const refreshNotifications = useCallback(async (entriesOverride, options = {}) => {
     const reason = options.reason || 'manual';
     const now = options.now || new Date();
@@ -159,9 +209,12 @@ export function NotificationProvider({ children }) {
     };
 
     if (reason === 'data-change') {
-      let nextRuntime = markRuntimeForDataChange(runtimeRef.current, now);
-      nextRuntime = await syncPushNotificationSchedules(entries, settingsRef.current, nextRuntime, cloudOptions);
-      commitRuntime(nextRuntime);
+      const pendingRuntime = {
+        ...markRuntimeForDataChange(runtimeRef.current, now),
+        pendingScheduleSync: true,
+      };
+      commitRuntime(pendingRuntime);
+      scheduleDebouncedPushSync(entries, reason);
       return;
     }
 
@@ -173,8 +226,14 @@ export function NotificationProvider({ children }) {
     
     let nextRuntime = includeInsights ? finalizeNotificationRuntime(runtimeRef.current, now, true) : { ...runtimeRef.current };
 
-    // Sync external push schedules for upcoming days
-    nextRuntime = await syncPushNotificationSchedules(entries, settingsRef.current, nextRuntime, cloudOptions);
+    // Sync external push schedules for upcoming days (signature-gated & serialized)
+    nextRuntime = await syncPushNotificationSchedules(entries, settingsRef.current, nextRuntime, cloudOptions, {
+      reason,
+      onStart: (pendingRt) => {
+        runtimeRef.current = pendingRt;
+        persistRuntime(pendingRt).catch(() => {});
+      },
+    });
 
     setNotifications((current) => {
       const nextNotifications = generateNotifications({
@@ -193,7 +252,7 @@ export function NotificationProvider({ children }) {
     });
 
     commitRuntime(nextRuntime);
-  }, [commitRuntime, persistNotifications]);
+  }, [commitRuntime, persistNotifications, persistRuntime, scheduleDebouncedPushSync]);
 
   const updateSettings = useCallback(async (updates) => {
     setSettings((current) => {
@@ -478,8 +537,8 @@ export function NotificationProvider({ children }) {
         let finalizedRuntime = includeInsights
           ? finalizeNotificationRuntime(nextRuntime, new Date(), true)
           : { ...nextRuntime };
-          
-        finalizedRuntime = await syncPushNotificationSchedules(nextEntries, nextSettings, finalizedRuntime, cloudOptions);
+
+        lastAuthProfileKeyRef.current = `${cloudOptions.isSignedIn ? '1' : '0'}|${cloudOptions.profileName || ''}|${cloudOptions.vehicle || 'car'}`;
 
         settingsRef.current = nextSettings;
         notificationsRef.current = generated;
@@ -494,6 +553,22 @@ export function NotificationProvider({ children }) {
         }
         persistNotifications(generated).catch(() => {});
         persistRuntime(finalizedRuntime).catch(() => {});
+
+        // Run push schedule reconciliation off the hydration critical path (signature-gated & serialized)
+        syncPushNotificationSchedules(nextEntries, nextSettings, finalizedRuntime, cloudOptions, {
+          reason: 'hydrate',
+          onStart: (pendingRt) => {
+            runtimeRef.current = pendingRt;
+            persistRuntime(pendingRt).catch(() => {});
+          },
+        })
+          .then((syncedRuntime) => {
+            if (!mounted) return;
+            runtimeRef.current = syncedRuntime;
+            setRuntime(syncedRuntime);
+            persistRuntime(syncedRuntime).catch(() => {});
+          })
+          .catch(() => {});
       } catch {
         if (!mounted) return;
         const fallbackRuntime = createDefaultNotificationRuntime();
@@ -543,6 +618,9 @@ export function NotificationProvider({ children }) {
   // Re-sync 14-day Cloud Backup reminder & monthly win-back copy whenever auth state, name, or vehicle changes
   useEffect(() => {
     if (!hydrated) return;
+    const nextKey = `${Boolean(user) ? '1' : '0'}|${profile?.name || ''}|${profile?.vehicle || 'car'}`;
+    if (lastAuthProfileKeyRef.current === nextKey) return;
+    lastAuthProfileKeyRef.current = nextKey;
     refreshNotifications(undefined, { reason: 'auth-profile-change' }).catch(() => {});
   }, [hydrated, user?.uid, profile?.name, profile?.vehicle, refreshNotifications]);
 

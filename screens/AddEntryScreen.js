@@ -307,13 +307,13 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
           vehicle: editingVehicle || vehicle,
           amount_bucket: getAmountBucket(amt),
         });
-        await refreshNotifications(nextEntries, { reason: 'data-change' });
         setEditingId(null);
         setEditingVehicle(null);
         setAmount('');
         setNote('');
         setDate(nowStr);
         navigation.navigate('History', { toast: 'Entry updated successfully!' });
+        refreshNotifications(nextEntries, { reason: 'data-change' }).catch(() => {});
         return;
       }
 
@@ -338,10 +338,10 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
         vehicle,
         amount_bucket: getAmountBucket(amt),
       });
-      await refreshNotifications(nextEntries, { reason: 'data-change' });
       setAmount(''); setNote('');
       showToast('Entry saved successfully!');
       setShowSuccess(true);
+      refreshNotifications(nextEntries, { reason: 'data-change' }).catch(() => {});
 
       // After tutorial is complete, show a one-time Cloud Backup prompt for active users (once real entries exist)
       const realEntryCount = nextEntries.filter((e) => !String(e?.id || '').startsWith('dev_seed_')).length;

@@ -245,8 +245,106 @@ function exceedsInsightThreshold(current, previous) {
 }
 
 import { Platform } from 'react-native';
+import { perfLog, perfMark, perfMeasure } from './perfDiagnostics';
 
+let activeScheduleSyncPromise = null;
+let queuedScheduleSync = null;
 
+function buildDayEntryFlags(entries) {
+  const map = new Map();
+  if (!Array.isArray(entries)) return map;
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    const key = entry?.date;
+    if (!key) continue;
+    let flags = map.get(key);
+    if (!flags) {
+      flags = { hasIncome: false, hasExpense: false };
+      map.set(key, flags);
+    }
+    if (entry.type === 'income') flags.hasIncome = true;
+    else if (entry.type === 'expense') flags.hasExpense = true;
+  }
+  return map;
+}
+
+export function computePushScheduleSignature(entries, settings, now = new Date(), cloudOptions = {}, runtime = null) {
+  if (!settings?.pushNotificationsEnabled) {
+    return JSON.stringify({ enabled: false });
+  }
+
+  const { isSignedIn = false, profileName = '', vehicle = 'car', firstSeenAt = null } = cloudOptions || {};
+  const activity = evaluateUserActivity(entries, firstSeenAt, now);
+  const dayFlags = buildDayEntryFlags(entries);
+  const days = [];
+
+  if (activity.isActivelyUsingApp) {
+    for (let i = 0; i < ACTIVE_PUSH_WINDOW_DAYS; i++) {
+      const targetDate = new Date(now);
+      targetDate.setDate(targetDate.getDate() + i);
+      const dayKey = getDayKey(targetDate);
+      const flags = dayFlags.get(dayKey);
+      const incomeTime = new Date(targetDate);
+      incomeTime.setHours(20, 0, 0, 0);
+      const expenseTime = new Date(targetDate);
+      expenseTime.setHours(20, 15, 0, 0);
+      days.push({
+        dayKey,
+        hasIncome: Boolean(flags?.hasIncome),
+        hasExpense: Boolean(flags?.hasExpense),
+        incomeFuture: incomeTime > now,
+        expenseFuture: expenseTime > now,
+      });
+    }
+  }
+
+  const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+  const insightTime = new Date(endOfMonth);
+  insightTime.setDate(insightTime.getDate() - 3);
+  insightTime.setHours(10, 0, 0, 0);
+  const insightDue = Boolean(
+    activity.isActivelyUsingApp &&
+    insightTime > now &&
+    (insightTime.getTime() - now.getTime()) <= INACTIVITY_CUTOFF_DAYS * DAY_MS &&
+    settings?.monthlyInsights !== false
+  );
+
+  let cloudDueDay = null;
+  if (
+    activity.isActivelyUsingApp &&
+    !isSignedIn &&
+    activity.isActiveForCloudSignIn &&
+    firstSeenAt &&
+    !runtime?.cloudBackupPushSent
+  ) {
+    const firstSeenMs = new Date(firstSeenAt).getTime();
+    if (Number.isFinite(firstSeenMs)) {
+      const dueMs = firstSeenMs + CLOUD_BACKUP_REMINDER_DELAY_MS;
+      const reminderDate = new Date(Math.max(dueMs, now.getTime() + DAY_MS));
+      reminderDate.setHours(19, 0, 0, 0);
+      if (reminderDate > now && (reminderDate.getTime() - now.getTime()) <= INACTIVITY_CUTOFF_DAYS * DAY_MS) {
+        cloudDueDay = getDayKey(reminderDate);
+      }
+    }
+  }
+
+  return JSON.stringify({
+    enabled: true,
+    dayKey: getDayKey(now),
+    incomeReminders: settings?.incomeReminders !== false,
+    expenseReminders: settings?.expenseReminders !== false,
+    monthlyInsights: settings?.monthlyInsights !== false,
+    active: activity.isActivelyUsingApp,
+    activeCloud: activity.isActiveForCloudSignIn,
+    isSignedIn: Boolean(isSignedIn),
+    profileName: String(profileName || '').trim(),
+    vehicle: vehicle === 'bike' ? 'bike' : 'car',
+    cloudBackupPushSent: Boolean(runtime?.cloudBackupPushSent),
+    days,
+    insightDue,
+    cloudDueDay,
+  });
+}
 
 export async function triggerPushNotification(title, message, data = {}) {
   try {
@@ -265,18 +363,50 @@ export async function triggerPushNotification(title, message, data = {}) {
   }
 }
 
-export async function syncPushNotificationSchedules(entries, settings, runtime, cloudOptions = {}) {
-  try {
-    await Notifications.cancelAllScheduledNotificationsAsync();
-    
-    if (!settings?.pushNotificationsEnabled) return runtime;
+async function executePushScheduleSync(entries, settings, runtime, cloudOptions = {}, options = {}) {
+  const safeRuntime = {
+    ...createDefaultNotificationRuntime(),
+    ...(runtime || {}),
+  };
+  const now = options.now instanceof Date ? options.now : new Date();
+  const nextSignature = computePushScheduleSignature(entries, settings, now, cloudOptions, safeRuntime);
 
-    const now = new Date();
+  if (
+    !options.force &&
+    !safeRuntime.pendingScheduleSync &&
+    safeRuntime.lastScheduleSignature === nextSignature
+  ) {
+    perfLog('notifications.schedule.skipped', { reason: options.reason || 'unchanged' });
+    return {
+      ...safeRuntime,
+      pendingScheduleSync: false,
+    };
+  }
+
+  const startMs = perfMark();
+  try {
+    if (typeof options.onStart === 'function') {
+      options.onStart({ ...safeRuntime, pendingScheduleSync: true });
+    }
+
+    await Notifications.cancelAllScheduledNotificationsAsync();
+
+    if (!settings?.pushNotificationsEnabled) {
+      perfMeasure('notifications.schedule.cancelled', startMs, { reason: options.reason || 'disabled' });
+      return {
+        ...safeRuntime,
+        pendingScheduleSync: false,
+        lastScheduleSignature: nextSignature,
+      };
+    }
+
     const nextRuntime = {
-      ...(runtime || { lastIncomeMsgIdx: -1, lastExpenseMsgIdx: -1, lastInsightMsgIdx: -1 }),
+      ...safeRuntime,
     };
     const { isSignedIn = false, profileName = '', vehicle = 'car', firstSeenAt = null } = cloudOptions || {};
     const activity = evaluateUserActivity(entries, firstSeenAt, now);
+    const dayFlags = buildDayEntryFlags(entries);
+    let scheduledCount = 0;
 
     // 1. Regular push notifications ONLY run while the user actively uses the app.
     //    Scheduled for at most ACTIVE_PUSH_WINDOW_DAYS (5 days) ahead so if the user stops
@@ -286,10 +416,9 @@ export async function syncPushNotificationSchedules(entries, settings, runtime, 
         const targetDate = new Date(now);
         targetDate.setDate(targetDate.getDate() + i);
         const dayKey = getDayKey(targetDate);
-        
-        const dayEntries = entries.filter((entry) => entry?.date === dayKey);
-        const hasIncome = dayEntries.some((entry) => entry?.type === 'income');
-        const hasExpense = dayEntries.some((entry) => entry?.type === 'expense');
+        const flags = dayFlags.get(dayKey);
+        const hasIncome = Boolean(flags?.hasIncome);
+        const hasExpense = Boolean(flags?.hasExpense);
 
         if (!hasIncome && settings?.incomeReminders !== false) {
           const incomeTime = new Date(targetDate);
@@ -297,7 +426,7 @@ export async function syncPushNotificationSchedules(entries, settings, runtime, 
           if (incomeTime > now) {
             const { msg, index } = getRandomMessage(INCOME_MESSAGES, nextRuntime.lastIncomeMsgIdx);
             nextRuntime.lastIncomeMsgIdx = index;
-            
+
             await Notifications.scheduleNotificationAsync({
               content: {
                 title: msg.title,
@@ -310,6 +439,7 @@ export async function syncPushNotificationSchedules(entries, settings, runtime, 
                 ...(Platform.OS === 'android' ? { channelId: 'default' } : {}),
               },
             });
+            scheduledCount += 1;
           }
         }
 
@@ -332,6 +462,7 @@ export async function syncPushNotificationSchedules(entries, settings, runtime, 
                 ...(Platform.OS === 'android' ? { channelId: 'default' } : {}),
               },
             });
+            scheduledCount += 1;
           }
         }
       }
@@ -360,6 +491,7 @@ export async function syncPushNotificationSchedules(entries, settings, runtime, 
             ...(Platform.OS === 'android' ? { channelId: 'default' } : {}),
           },
         });
+        scheduledCount += 1;
       }
 
       // 2. 14-day personalized Cloud Backup reminder — ONLY for active users who haven't signed in
@@ -384,6 +516,7 @@ export async function syncPushNotificationSchedules(entries, settings, runtime, 
                 ...(Platform.OS === 'android' ? { channelId: 'default' } : {}),
               },
             });
+            scheduledCount += 1;
             if (now.getTime() >= dueMs) {
               nextRuntime.cloudBackupPushSent = true;
             }
@@ -414,14 +547,87 @@ export async function syncPushNotificationSchedules(entries, settings, runtime, 
             ...(Platform.OS === 'android' ? { channelId: 'default' } : {}),
           },
         });
+        scheduledCount += 1;
       }
     }
 
+    nextRuntime.pendingScheduleSync = false;
+    nextRuntime.lastScheduleSignature = nextSignature;
+    perfMeasure('notifications.schedule.synced', startMs, {
+      reason: options.reason || 'sync',
+      scheduledCount,
+    });
     return nextRuntime;
   } catch (error) {
     console.error('Failed to sync push schedules:', error);
-    return runtime;
+    return {
+      ...safeRuntime,
+      pendingScheduleSync: true,
+    };
   }
+}
+
+export function syncPushNotificationSchedules(entries, settings, runtime, cloudOptions = {}, options = {}) {
+  if (activeScheduleSyncPromise) {
+    return new Promise((resolve) => {
+      if (queuedScheduleSync) {
+        queuedScheduleSync.entries = entries;
+        queuedScheduleSync.settings = settings;
+        queuedScheduleSync.runtime = runtime;
+        queuedScheduleSync.cloudOptions = cloudOptions;
+        queuedScheduleSync.options = {
+          ...options,
+          force: Boolean(queuedScheduleSync.options?.force || options?.force),
+        };
+        queuedScheduleSync.resolvers.push(resolve);
+      } else {
+        queuedScheduleSync = {
+          entries,
+          settings,
+          runtime,
+          cloudOptions,
+          options,
+          resolvers: [resolve],
+        };
+      }
+    });
+  }
+
+  let latestRuntime = runtime;
+  const run = async () => {
+    latestRuntime = await executePushScheduleSync(entries, settings, runtime, cloudOptions, options);
+    const firstResult = latestRuntime;
+
+    while (queuedScheduleSync) {
+      const nextJob = queuedScheduleSync;
+      queuedScheduleSync = null;
+      const mergedRuntime = {
+        ...(nextJob.runtime || {}),
+        lastIncomeMsgIdx: latestRuntime?.lastIncomeMsgIdx ?? nextJob.runtime?.lastIncomeMsgIdx ?? -1,
+        lastExpenseMsgIdx: latestRuntime?.lastExpenseMsgIdx ?? nextJob.runtime?.lastExpenseMsgIdx ?? -1,
+        lastInsightMsgIdx: latestRuntime?.lastInsightMsgIdx ?? nextJob.runtime?.lastInsightMsgIdx ?? -1,
+        cloudBackupPushSent: Boolean(latestRuntime?.cloudBackupPushSent || nextJob.runtime?.cloudBackupPushSent),
+        lastScheduleSignature: latestRuntime?.lastScheduleSignature ?? nextJob.runtime?.lastScheduleSignature ?? null,
+        pendingScheduleSync: Boolean(latestRuntime?.pendingScheduleSync || nextJob.runtime?.pendingScheduleSync),
+      };
+      latestRuntime = await executePushScheduleSync(
+        nextJob.entries,
+        nextJob.settings,
+        mergedRuntime,
+        nextJob.cloudOptions,
+        nextJob.options,
+      );
+      nextJob.resolvers.forEach((resolve) => resolve(latestRuntime));
+    }
+
+    return firstResult;
+  };
+
+  activeScheduleSyncPromise = run().finally(() => {
+    activeScheduleSyncPromise = null;
+  });
+
+  return activeScheduleSyncPromise;
 }
 
 function createNotificationRecord(notification, notificationsEnabled) {
@@ -766,6 +972,10 @@ export function createDefaultNotificationRuntime() {
     lastExpenseMsgIdx: -1,
     lastInsightMsgIdx: -1,
     lastReminderTimestamp: null,
+    cloudBackupPushSent: false,
+    winbackMsgOffset: 0,
+    pendingScheduleSync: false,
+    lastScheduleSignature: null,
   };
 }
 
@@ -781,6 +991,10 @@ export function parseNotificationRuntime(value) {
       lastExpenseMsgIdx: typeof parsed?.lastExpenseMsgIdx === 'number' ? parsed.lastExpenseMsgIdx : -1,
       lastInsightMsgIdx: typeof parsed?.lastInsightMsgIdx === 'number' ? parsed.lastInsightMsgIdx : -1,
       lastReminderTimestamp: typeof parsed?.lastReminderTimestamp === 'string' ? parsed.lastReminderTimestamp : null,
+      cloudBackupPushSent: Boolean(parsed?.cloudBackupPushSent),
+      winbackMsgOffset: typeof parsed?.winbackMsgOffset === 'number' ? parsed.winbackMsgOffset : 0,
+      pendingScheduleSync: Boolean(parsed?.pendingScheduleSync),
+      lastScheduleSignature: typeof parsed?.lastScheduleSignature === 'string' ? parsed.lastScheduleSignature : null,
     };
   } catch {
     return createDefaultNotificationRuntime();

@@ -111,17 +111,6 @@ export default function App() {
     const check = async () => {
       try {
         const profile = await AsyncStorage.getItem('rt_profile');
-        
-        // Prefetch heavy local assets so they don't stutter on first render
-        try {
-          const carAsset = Image.resolveAssetSource(require('./assets/images/car.png'));
-          const bikeAsset = Image.resolveAssetSource(require('./assets/images/bike.png'));
-          await Promise.all([
-            Image.prefetch(carAsset.uri),
-            Image.prefetch(bikeAsset.uri)
-          ]);
-          // Silently fail asset prefetch
-        } catch {}
 
         let hasValidProfile = false;
         if (profile) {
@@ -136,6 +125,15 @@ export default function App() {
         if (hasValidProfile) {
           setStatus('main');
         } else {
+          // Only prefetch onboarding vehicle assets when routing to onboarding, non-blockingly
+          try {
+            const carAsset = Image.resolveAssetSource(require('./assets/images/car.png'));
+            const bikeAsset = Image.resolveAssetSource(require('./assets/images/bike.png'));
+            Promise.all([
+              carAsset?.uri ? Image.prefetch(carAsset.uri) : Promise.resolve(),
+              bikeAsset?.uri ? Image.prefetch(bikeAsset.uri) : Promise.resolve(),
+            ]).catch(() => {});
+          } catch {}
           setStatus('onboarding');
         }
       } catch (e) {

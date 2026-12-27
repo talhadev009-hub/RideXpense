@@ -289,10 +289,10 @@ export default function HistoryScreen({ navigation }) {
       syncEntryDelete(uid, deletedId).catch(() => {});
     }
     trackEvent('entry_deleted');
-    await refreshNotifications(updated, { reason: 'data-change' });
     setEntries(updated);
     closeDeleteModal();
     showToast('Entry deleted successfully!');
+    refreshNotifications(updated, { reason: 'data-change' }).catch(() => {});
   };
 
   const { sorted, inc, exp } = useMemo(() => {

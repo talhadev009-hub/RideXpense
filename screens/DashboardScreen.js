@@ -56,6 +56,16 @@ const COLORS = {
   'Misc.': '#9ca3af',
 };
 
+const DiffBadge = React.memo(function DiffBadge({ d, positiveIsGood = true }) {
+  if (!d) return null;
+  const isGood = positiveIsGood ? d.up : !d.up;
+  return (
+    <Text style={{ fontSize: 11, color: isGood ? C.tertiary : C.error, marginTop: 4 }}>
+      {d.up ? '↑' : '↓'} {d.pct}% vs last month
+    </Text>
+  );
+});
+
 const CAT_ICONS = {
   Petrol: 'gas-station',
   Fuel: 'gas-station',
@@ -425,11 +435,17 @@ export default function DashboardScreen({ navigation }) {
       )}
     </View>
   );
-  const recent = [...currentMonthEntries].sort((a, b) => {
-    const dateDiff = new Date(b.date) - new Date(a.date);
-    if (dateDiff !== 0) return dateDiff;
-    return String(b.id).localeCompare(String(a.id));
-  }).slice(0, 5);
+  const recent = useMemo(
+    () =>
+      [...currentMonthEntries]
+        .sort((a, b) => {
+          const dateDiff = String(b.date || '').localeCompare(String(a.date || ''));
+          if (dateDiff !== 0) return dateDiff;
+          return String(b.id).localeCompare(String(a.id));
+        })
+        .slice(0, 5),
+    [currentMonthEntries],
+  );
   const displayName = profile?.name || 'Driver';
   const monthShort = new Date(selectedYear, selectedMonth, 1).toLocaleString('en', { month: 'short' });
 
@@ -476,25 +492,15 @@ export default function DashboardScreen({ navigation }) {
     return () => clearTimeout(timeout);
   }, [tutorialChecked, tutorialActive, osPermission, requestOSPermission]);
 
-  const DiffBadge = ({ d, positiveIsGood = true }) => {
-    if (!d) return null;
-    const isGood = positiveIsGood ? d.up : !d.up;
-    return (
-      <Text style={{ fontSize: 11, color: isGood ? C.tertiary : C.error, marginTop: 4 }}>
-        {d.up ? '↑' : '↓'} {d.pct}% vs last month
-      </Text>
-    );
-  };
-
   const imageScale = scrollY.interpolate({
     inputRange: [-50, 0, 100],
     outputRange: [1.15, 1, 0.9],
     extrapolate: 'clamp',
   });
 
-  const headerPadding = scrollY.interpolate({
+  const headerTranslateY = scrollY.interpolate({
     inputRange: [-50, 0, 100],
-    outputRange: [20, 12, 6],
+    outputRange: [4, 0, -4],
     extrapolate: 'clamp',
   });
 
@@ -514,11 +520,11 @@ export default function DashboardScreen({ navigation }) {
       </Animated.View>
 
       {/* Shared header with profile image + name edit + bell */}
-      <Animated.View style={{ paddingTop: headerPadding, paddingBottom: headerPadding }}>
-        <Animated.View style={{ transform: [{ scale: imageScale }] }}>
+      <View style={{ paddingVertical: 12 }}>
+        <Animated.View style={{ transform: [{ translateY: headerTranslateY }, { scale: imageScale }] }}>
           <ProfileHeader onToast={showToast} />
         </Animated.View>
-      </Animated.View>
+      </View>
 
       <Animated.ScrollView
         ref={scrollRef}
@@ -526,7 +532,7 @@ export default function DashboardScreen({ navigation }) {
         showsVerticalScrollIndicator={false}
         onScroll={Animated.event(
           [{ nativeEvent: { contentOffset: { y: scrollY } } }],
-          { useNativeDriver: false }
+          { useNativeDriver: true }
         )}
         scrollEventThrottle={16}
       >

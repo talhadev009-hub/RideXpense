@@ -1,4 +1,4 @@
-import React, { createContext, useState } from 'react';
+import React, { createContext, useMemo, useState } from 'react';
 
 const now = new Date();
 
@@ -13,8 +13,13 @@ export function MonthProvider({ children }) {
   const [selectedMonth, setMonth] = useState(now.getMonth());
   const [selectedYear, setYear] = useState(now.getFullYear());
 
+  const value = useMemo(
+    () => ({ selectedMonth, selectedYear, setMonth, setYear }),
+    [selectedMonth, selectedYear],
+  );
+
   return (
-    <MonthContext.Provider value={{ selectedMonth, selectedYear, setMonth, setYear }}>
+    <MonthContext.Provider value={value}>
       {children}
     </MonthContext.Provider>
   );

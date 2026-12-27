@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { DeviceEventEmitter } from 'react-native';
 import { useAuth } from './AuthContext';
 import {
@@ -10,6 +10,7 @@ import {
 import { getEntriesCached, saveEntriesCached } from '../services/entriesStore';
 import { syncAnalyticsProfileProperties } from '../services/analytics';
 import { makeAvatarUri, isPresetAvatar, normalizeAvatarUri } from '../components/Avatar';
+import { perfMark, perfMeasure } from '../utils/perfDiagnostics';
 import * as ImageManipulator from 'expo-image-manipulator';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
@@ -59,10 +60,20 @@ export function ProfileProvider({ children }) {
   useEffect(() => {
     let mounted = true;
     const load = async () => {
+      const startMs = perfMark();
       try {
-        const prof = await AsyncStorage.getItem('rt_profile');
+        const pairs = await AsyncStorage.multiGet([
+          'rt_profile',
+          'rt_profile_image',
+          'rt_report_preferences',
+          'rt_vehicle_changed',
+        ]);
+        if (!mounted) return;
+
+        const kv = Object.fromEntries(pairs);
+        const prof = kv.rt_profile;
         const parsed = safeParseJson(prof, null);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && mounted) {
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
           // Backwards compatibility migration
           if (parsed.rideApp && (!parsed.platforms || !Array.isArray(parsed.platforms))) {
             parsed.platforms = [parsed.rideApp];
@@ -83,8 +94,8 @@ export function ProfileProvider({ children }) {
           });
         }
 
-        const img = await AsyncStorage.getItem('rt_profile_image');
-        if (img && mounted) {
+        const img = kv.rt_profile_image;
+        if (img) {
           const normalized = normalizeAvatarUri(img);
           profileImageRef.current = normalized;
           setProfileImage(normalized);
@@ -93,9 +104,9 @@ export function ProfileProvider({ children }) {
           }
         }
 
-        const prefsRaw = await AsyncStorage.getItem('rt_report_preferences');
+        const prefsRaw = kv.rt_report_preferences;
         const parsedPrefs = safeParseJson(prefsRaw, null);
-        if (parsedPrefs && typeof parsedPrefs === 'object' && !Array.isArray(parsedPrefs) && mounted) {
+        if (parsedPrefs && typeof parsedPrefs === 'object' && !Array.isArray(parsedPrefs)) {
           const nextPreferences = {
             showProfilePhoto:
               typeof parsedPrefs.showProfilePhoto === 'boolean'
@@ -114,10 +125,10 @@ export function ProfileProvider({ children }) {
           setReportPreferences(nextPreferences);
         }
 
-        const changedFlag = await AsyncStorage.getItem('rt_vehicle_changed');
-        if (changedFlag === 'true' && mounted) {
+        if (kv.rt_vehicle_changed === 'true') {
           setHasChangedVehicle(true);
         }
+        perfMeasure('profile.hydrate.multiGet', startMs);
       } catch {}
     };
     load();
@@ -160,15 +171,15 @@ export function ProfileProvider({ children }) {
     return () => syncSub.remove();
   }, []);
 
-  const stampProfileTimestamp = async (baseProfile) => {
+  const stampProfileTimestamp = useCallback(async (baseProfile) => {
     const updated = { ...baseProfile, updatedAt: new Date().toISOString() };
     profileRef.current = updated;
     setProfile(updated);
     await AsyncStorage.setItem('rt_profile', JSON.stringify(updated));
     return updated;
-  };
+  }, [setProfile]);
 
-  const updateName = async (name) => {
+  const updateName = useCallback(async (name) => {
     const updated = await stampProfileTimestamp({
       ...profileRef.current,
       name: name.trim(),
@@ -178,9 +189,9 @@ export function ProfileProvider({ children }) {
       const imgArg = isPresetAvatar(profileImageRef.current) ? profileImageRef.current : undefined;
       syncProfileUpsert(activeUid, updated, imgArg).catch(() => {});
     }
-  };
+  }, [stampProfileTimestamp]);
 
-  const updateGender = async (gender) => {
+  const updateGender = useCallback(async (gender) => {
     const prevGender = profileRef.current?.gender;
     const updated = await stampProfileTimestamp({
       ...profileRef.current,
@@ -202,9 +213,9 @@ export function ProfileProvider({ children }) {
     if (activeUid) {
       syncProfileUpsert(activeUid, updated, imgArg).catch(() => {});
     }
-  };
+  }, [stampProfileTimestamp]);
 
-  const updateVehicle = async (vehicle) => {
+  const updateVehicle = useCallback(async (vehicle) => {
     const nextVehicle = vehicle === 'bike' ? 'bike' : 'car';
     const prevVehicle = profileRef.current?.vehicle === 'bike' ? 'bike' : 'car';
     const updated = await stampProfileTimestamp({
@@ -250,9 +261,9 @@ export function ProfileProvider({ children }) {
     if (activeUid) {
       syncProfileUpsert(activeUid, updated).catch(() => {});
     }
-  };
+  }, [stampProfileTimestamp]);
 
-  const updatePlatforms = async (platforms) => {
+  const updatePlatforms = useCallback(async (platforms) => {
     const cleanPlatforms = Array.isArray(platforms)
       ? platforms
           .map((p) => String(p).trim().slice(0, 30))
@@ -268,9 +279,9 @@ export function ProfileProvider({ children }) {
     if (activeUid) {
       syncProfileUpsert(activeUid, updated).catch(() => {});
     }
-  };
+  }, [stampProfileTimestamp]);
 
-  const pickImage = async () => {
+  const pickImage = useCallback(async () => {
     const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (status !== 'granted') {
       alert('Permission needed to pick image');
@@ -310,9 +321,9 @@ export function ProfileProvider({ children }) {
       return true;
     }
     return false;
-  };
+  }, [stampProfileTimestamp]);
 
-  const selectAvatar = async (avatarId) => {
+  const selectAvatar = useCallback(async (avatarId) => {
     const uri = makeAvatarUri(avatarId);
     await AsyncStorage.setItem('rt_profile_image', uri);
     profileImageRef.current = uri;
@@ -323,9 +334,9 @@ export function ProfileProvider({ children }) {
       syncProfileUpsert(activeUid, updated, uri).catch(() => {});
     }
     return true;
-  };
+  }, [stampProfileTimestamp]);
 
-  const clearProfileImage = async () => {
+  const clearProfileImage = useCallback(async () => {
     await AsyncStorage.removeItem('rt_profile_image');
     profileImageRef.current = null;
     setProfileImage(null);
@@ -335,9 +346,9 @@ export function ProfileProvider({ children }) {
       syncProfileUpsert(activeUid, updated, null).catch(() => {});
     }
     return true;
-  };
+  }, [stampProfileTimestamp]);
 
-  const updateReportPreferences = async (updates) => {
+  const updateReportPreferences = useCallback(async (updates) => {
     const merged = {
       ...DEFAULT_REPORT_PREFERENCES,
       ...reportPreferencesRef.current,
@@ -355,7 +366,7 @@ export function ProfileProvider({ children }) {
     if (activeUid) {
       syncSettingsUpsert(activeUid, { reportPreferences: next }).catch(() => {});
     }
-  };
+  }, []);
 
   const resetProfileState = useCallback(() => {
     profileRef.current = DEFAULT_PROFILE;
@@ -367,27 +378,45 @@ export function ProfileProvider({ children }) {
     setReportPreferences(DEFAULT_REPORT_PREFERENCES);
   }, []);
 
+  const contextValue = useMemo(
+    () => ({
+      profile,
+      setProfile,
+      profileImage,
+      setProfileImage,
+      reportPreferences,
+      hasChangedVehicle,
+      setHasChangedVehicle,
+      updateName,
+      updateGender,
+      updateVehicle,
+      updatePlatforms,
+      pickImage,
+      selectAvatar,
+      clearProfileImage,
+      updateReportPreferences,
+      resetProfileState,
+    }),
+    [
+      profile,
+      setProfile,
+      profileImage,
+      reportPreferences,
+      hasChangedVehicle,
+      updateName,
+      updateGender,
+      updateVehicle,
+      updatePlatforms,
+      pickImage,
+      selectAvatar,
+      clearProfileImage,
+      updateReportPreferences,
+      resetProfileState,
+    ],
+  );
+
   return (
-    <ProfileContext.Provider
-      value={{
-        profile,
-        setProfile,
-        profileImage,
-        setProfileImage,
-        reportPreferences,
-        hasChangedVehicle,
-        setHasChangedVehicle,
-        updateName,
-        updateGender,
-        updateVehicle,
-        updatePlatforms,
-        pickImage,
-        selectAvatar,
-        clearProfileImage,
-        updateReportPreferences,
-        resetProfileState,
-      }}
-    >
+    <ProfileContext.Provider value={contextValue}>
       {children}
     </ProfileContext.Provider>
   );
