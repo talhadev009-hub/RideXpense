@@ -8,10 +8,7 @@ import {
   Animated,
   Alert,
   Image,
-  Modal,
-  Pressable,
   TouchableHighlight,
-  PanResponder,
   InteractionManager,
   DeviceEventEmitter,
 } from 'react-native';
@@ -34,6 +31,7 @@ import {
   MONTHLY_EXPORT_LIMIT,
 } from '../services/exportQuota';
 import ProfileAvatar, { isPresetAvatar } from '../components/Avatar';
+import ExportHistoryModal from '../components/ExportHistoryModal';
 import Svg, {
   Circle,
   Defs,
@@ -1238,7 +1236,6 @@ export default function ExportScreen({ navigation, route }) {
   );
   const [showMonthPicker, setShowMonthPicker] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
-  const [showClearModal, setShowClearModal] = useState(false);
   const [exportHistory, setExportHistory] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSharing, setIsSharing] = useState(false);
@@ -1252,40 +1249,7 @@ export default function ExportScreen({ navigation, route }) {
   const exportCacheRef = useRef(null);
   const hasLoadedEntries = useRef(false);
 
-  const historyPanY = useRef(new Animated.Value(0)).current;
-  const historyPanResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponderCapture: (evt, gestureState) => {
-        return gestureState.dy > 5 && Math.abs(gestureState.dy) > Math.abs(gestureState.dx);
-      },
-      onMoveShouldSetPanResponder: (evt, gestureState) => {
-        return gestureState.dy > 5 && Math.abs(gestureState.dy) > Math.abs(gestureState.dx);
-      },
-      onPanResponderMove: (evt, gestureState) => {
-        if (gestureState.dy > 0) {
-          historyPanY.setValue(gestureState.dy);
-        }
-      },
-      onPanResponderRelease: (evt, gestureState) => {
-        if (gestureState.dy > 120 || gestureState.vy > 1.2) {
-          Animated.timing(historyPanY, {
-            toValue: 800,
-            duration: 250,
-            useNativeDriver: true
-          }).start(() => {
-            setShowHistoryModal(false);
-          });
-        } else {
-          Animated.spring(historyPanY, { 
-            toValue: 0, 
-            useNativeDriver: true,
-            bounciness: 8
-          }).start();
-        }
-      }
-    })
-  ).current;
+  const closeHistoryModal = useCallback(() => setShowHistoryModal(false), []);
 
 
   useEffect(() => {
@@ -1323,19 +1287,14 @@ export default function ExportScreen({ navigation, route }) {
     });
   }, []);
 
-  const clearHistory = () => {
-    setShowClearModal(true);
-  };
-
-  const handleClearConfirm = async () => {
+  const handleClearConfirm = useCallback(async () => {
     try {
       setExportHistory([]);
       await AsyncStorage.removeItem('@rt_export_history');
-      setShowClearModal(false);
     } catch (e) {
       console.warn(e);
     }
-  };
+  }, []);
 
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -1954,10 +1913,7 @@ export default function ExportScreen({ navigation, route }) {
                   <TouchableHighlight
                     underlayColor="rgba(255,255,255,0.15)"
                     style={s.secondaryButton}
-                    onPress={() => {
-                      historyPanY.setValue(0);
-                      setShowHistoryModal(true);
-                    }}
+                    onPress={() => setShowHistoryModal(true)}
                   >
                     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
                       <Feather name="clock" size={18} color={C.primary} />
@@ -1991,85 +1947,12 @@ export default function ExportScreen({ navigation, route }) {
         onSelect={handleSelectMonth}
       />
 
-      <Modal visible={showHistoryModal} transparent animationType="slide" onRequestClose={() => setShowHistoryModal(false)}>
-        <Animated.View style={[s.historyModalContainer, { transform: [{ translateY: historyPanY }] }]}>
-          <SafeAreaView style={{ flex: 1 }}>
-            <View style={s.historyModalHeader} {...historyPanResponder.panHandlers}>
-              <View style={{ alignItems: 'center', marginBottom: 16 }}>
-                <View style={{ width: 40, height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.15)' }} />
-              </View>
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                <Text style={s.historyModalTitle}>Report History</Text>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
-                  {exportHistory.length > 0 && (
-                    <TouchableOpacity onPress={clearHistory} hitSlop={10} style={{ padding: 4 }}>
-                      <Text style={{ color: C.error, fontSize: 13, fontWeight: '700' }}>Clear</Text>
-                    </TouchableOpacity>
-                  )}
-                  <TouchableOpacity style={s.historyModalCloseBtn} onPress={() => setShowHistoryModal(false)}>
-                    <Feather name="x" size={20} color={C.textPrimary} />
-                  </TouchableOpacity>
-                </View>
-              </View>
-            </View>
-            <ScrollView style={s.historyModalScroll} contentContainerStyle={s.historyModalContent}>
-              {exportHistory.length === 0 ? (
-                <View style={s.historyEmptyState}>
-                  <Feather name="clock" size={32} color={C.textDim} style={{ marginBottom: 16 }} />
-                  <Text style={s.historyEmptyText}>No export history yet.</Text>
-                </View>
-              ) : (
-                <View style={s.historyListWrap}>
-                  {exportHistory.map((item) => {
-                    const d = new Date(item.date);
-                    const formattedDate = `${d.getDate()} ${getMonthName(d.getFullYear(), d.getMonth())} ${d.getFullYear()}`;
-                    const isPdf = item.actionType === 'PDF';
-                    return (
-                      <View key={item.id} style={s.historyCard}>
-                        <View style={s.historyCardLeft}>
-                          <Text style={s.historyCardTitle}>{item.monthLabel} {isPdf ? 'Detailed Report' : 'Summary Report'}</Text>
-                          <Text style={s.historyCardType}>{item.actionType}</Text>
-                          <Text style={s.historyCardDate}>Generated {formattedDate}</Text>
-                        </View>
-                        <View style={s.historyCardRight}>
-                           <View style={[s.historyStatusPill, { backgroundColor: item.status === 'Success' ? `${C.income}15` : `${C.error}15` }]}>
-                             <Text style={[s.historyStatusText, { color: item.status === 'Success' ? C.income : C.error }]}>{item.status}</Text>
-                           </View>
-                        </View>
-                      </View>
-                    );
-                  })}
-                </View>
-              )}
-            </ScrollView>
-          </SafeAreaView>
-        </Animated.View>
-      </Modal>
-
-      {/* Clear All Confirmation Modal */}
-      <Modal visible={showClearModal} transparent animationType="fade">
-        <Pressable style={s.modalOverlay} onPress={() => setShowClearModal(false)}>
-          <Pressable style={s.modalCard} onPress={e => e.stopPropagation()}>
-            <Text style={[s.modalTitle, { color: C.error }]}>Clear History?</Text>
-            <Text style={s.modalSub}>This will permanently delete all stored report generation history.</Text>
-            
-            <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
-              <TouchableOpacity
-                style={[s.modalBtn, { backgroundColor: '#282a30', flex: 1 }]}
-                onPress={() => setShowClearModal(false)}
-              >
-                <Text style={{ color: C.textMuted, fontWeight: '600' }}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[s.modalBtn, { backgroundColor: C.error, flex: 1 }]}
-                onPress={handleClearConfirm}
-              >
-                <Text style={{ color: '#5c0006', fontWeight: '700' }}>Clear All</Text>
-              </TouchableOpacity>
-            </View>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      <ExportHistoryModal
+        visible={showHistoryModal}
+        onClose={closeHistoryModal}
+        exportHistory={exportHistory}
+        onClearHistory={handleClearConfirm}
+      />
 
       {renderReportImage ? (
         <ReportImageSvg

@@ -1,5 +1,5 @@
-import React, { useState, useContext, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Modal, Pressable, TextInput, Alert, ActivityIndicator, ScrollView, Platform, DeviceEventEmitter, BackHandler, Keyboard, KeyboardAvoidingView, InteractionManager } from 'react-native';
+import React, { useState, useContext, useEffect, useCallback } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Modal, Pressable, TextInput, Alert, ActivityIndicator, ScrollView, DeviceEventEmitter, BackHandler, InteractionManager } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Feather, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -9,6 +9,8 @@ import { useNotifications } from '../context/NotificationContext';
 import { MonthContext } from '../context/MonthContext';
 import ProfileAvatar, { GENDER_OPTIONS, getGenderLabel } from '../components/Avatar';
 import AvatarPickerModal from '../components/AvatarPickerModal';
+import CloudAuthModal from '../components/CloudAuthModal';
+import ResetDataModal from '../components/ResetDataModal';
 import { seedDummyData, clearDummyData } from '../services/devSeedData';
 import { invalidateEntriesCache } from '../services/entriesStore';
 
@@ -56,22 +58,7 @@ export default function ProfileScreen({ navigation, route }) {
   const [tempName, setTempName] = useState(profile?.name || 'Driver');
 
   const [showAuthModal, setShowAuthModal] = useState(false);
-  const [authMode, setAuthMode] = useState('signin'); // 'signin' | 'signup'
-  const [authFullName, setAuthFullName] = useState('');
-  const [authPhone, setAuthPhone] = useState('');
-  const [authCity, setAuthCity] = useState('');
-  const [authEmail, setAuthEmail] = useState('');
-  const [authPassword, setAuthPassword] = useState('');
-  const [authConfirmPassword, setAuthConfirmPassword] = useState('');
-  const [showAuthPassword, setShowAuthPassword] = useState(false);
-  const [showAuthConfirmPassword, setShowAuthConfirmPassword] = useState(false);
-  const [authSubmitting, setAuthSubmitting] = useState(false);
-  const [authErr, setAuthErr] = useState('');
-
   const [showResetModal, setShowResetModal] = useState(false);
-  const [resetStep, setResetStep] = useState(1);
-  const [confirmText, setConfirmText] = useState('');
-  const [loading, setLoading] = useState(false);
   const [cloudDeclined, setCloudDeclined] = useState(false);
 
   useEffect(() => {
@@ -128,16 +115,6 @@ export default function ProfileScreen({ navigation, route }) {
     let timer = null;
     const task = InteractionManager.runAfterInteractions(() => {
       timer = setTimeout(() => {
-        setAuthMode('signin');
-        setAuthFullName(profile?.name && profile.name !== 'Driver' ? profile.name : '');
-        setAuthPhone(profile?.phone || '');
-        setAuthCity(profile?.city || '');
-        setAuthEmail('');
-        setAuthPassword('');
-        setAuthConfirmPassword('');
-        setShowAuthPassword(false);
-        setShowAuthConfirmPassword(false);
-        setAuthErr('');
         setShowAuthModal(true);
       }, 180);
     });
@@ -146,7 +123,7 @@ export default function ProfileScreen({ navigation, route }) {
       task?.cancel?.();
       if (timer) clearTimeout(timer);
     };
-  }, [route?.params?.openCloudAuth, user, navigation, profile?.name, profile?.phone, profile?.city]);
+  }, [route?.params?.openCloudAuth, user, navigation]);
 
   const isValidName = tempName.trim().length > 0 && /[A-Za-z]/.test(tempName);
 
@@ -187,110 +164,17 @@ export default function ProfileScreen({ navigation, route }) {
     setShowPlatformsModal(false);
   };
 
-  const openAuthModal = () => {
-    setAuthMode('signin');
-    setAuthFullName(profile?.name && profile.name !== 'Driver' ? profile.name : '');
-    setAuthPhone(profile?.phone || '');
-    setAuthCity(profile?.city || '');
-    setAuthEmail('');
-    setAuthPassword('');
-    setAuthConfirmPassword('');
-    setShowAuthPassword(false);
-    setShowAuthConfirmPassword(false);
-    setAuthErr('');
+  const openAuthModal = useCallback(() => {
     setShowAuthModal(true);
-  };
+  }, []);
 
-  const handleGoogleSignIn = async () => {
-    setAuthErr('');
-    setAuthSubmitting(true);
-    try {
-      await signInWithGoogle();
-      setShowAuthModal(false);
-    } catch (e) {
-      if (e?.message && e.message !== 'Sign-in cancelled.') {
-        setAuthErr(e.message);
-      }
-    } finally {
-      setAuthSubmitting(false);
-    }
-  };
+  const closeAuthModal = useCallback(() => {
+    setShowAuthModal(false);
+  }, []);
 
-  const handleEmailAuth = async () => {
-    setAuthErr('');
-    const cleanEmail = authEmail.trim();
-    if (!cleanEmail || !authPassword) {
-      setAuthErr('Please enter your email and password.');
-      return;
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setAuthErr('Please enter a valid email address.');
-      return;
-    }
-    if (authMode === 'signup') {
-      const cleanName = authFullName.replace(/\s{2,}/g, ' ').trim();
-      if (!cleanName || !/[A-Za-z]/.test(cleanName)) {
-        setAuthErr('Please enter your full name.');
-        return;
-      }
-      if (authPassword.length < 6) {
-        setAuthErr('Password should be at least 6 characters.');
-        return;
-      }
-      if (authPassword !== authConfirmPassword) {
-        setAuthErr('Passwords do not match.');
-        return;
-      }
-    }
-    setAuthSubmitting(true);
-    try {
-      if (authMode === 'signup') {
-        await signUpWithEmail(cleanEmail, authPassword, {
-          name: authFullName,
-          phone: authPhone,
-          city: authCity,
-        });
-      } else {
-        await signInWithEmail(cleanEmail, authPassword);
-      }
-      // Dismiss keyboard and close form so Android Autofill / Google Password Manager prompts to save credentials
-      Keyboard.dismiss();
-      setShowAuthModal(false);
-    } catch (e) {
-      setAuthErr(e?.message || 'Authentication failed.');
-    } finally {
-      setAuthSubmitting(false);
-    }
-  };
-
-  const handlePasswordReset = async () => {
-    setAuthErr('');
-    const cleanEmail = authEmail.trim();
-    if (!cleanEmail) {
-      setAuthErr('Enter your email above first, then tap Forgot.');
-      return;
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setAuthErr('Please enter a valid email address.');
-      return;
-    }
-    setAuthSubmitting(true);
-    try {
-      await sendPasswordReset(cleanEmail);
-      setShowAuthModal(false);
-      showCloudDialog({
-        tone: 'info',
-        icon: 'mail',
-        title: 'Check Your Inbox',
-        message: `If an account is registered with ${cleanEmail}, a password reset link has been sent. Please check your inbox and spam folder.`,
-        confirmLabel: 'Got It',
-      });
-    } catch (e) {
-      setAuthErr(e?.message || 'Could not send reset email.');
-    } finally {
-      setAuthSubmitting(false);
-    }
-  };
+  const closeResetModal = useCallback(() => {
+    setShowResetModal(false);
+  }, []);
 
   const formatFullBackupDate = (iso) => {
     if (!iso) return 'Not backed up yet';
@@ -365,11 +249,8 @@ export default function ProfileScreen({ navigation, route }) {
     return `Last backup: ${formatFullBackupDate(iso)}`;
   };
 
-  const handleReset = async () => {
-
+  const handleReset = useCallback(async () => {
     try {
-      setLoading(true);
-
       // 0. Sign out of cloud backup if signed in
       if (user) {
         await signOut();
@@ -394,17 +275,13 @@ export default function ProfileScreen({ navigation, route }) {
         // 5. Emit event to App.js to set status to onboarding
         DeviceEventEmitter.emit('RESET_APP');
       }, 300);
-
     } catch (e) {
       console.error('Reset failed:', e);
-    } finally {
-      setLoading(false);
     }
-  };
+  }, [user, signOut, resetNotificationState, resetProfileState, setMonth, setYear]);
 
-  const handleSeedDummyData = async (multiVehicle = false) => {
+  const handleSeedDummyData = useCallback(async (multiVehicle = false) => {
     try {
-      setLoading(true);
       const res = await seedDummyData({
         vehicle: profile?.vehicle || 'car',
         multiVehicle,
@@ -418,7 +295,6 @@ export default function ProfileScreen({ navigation, route }) {
       setYear(now.getFullYear());
       await refreshNotifications(res.entries, { reason: 'data-change' });
       setShowResetModal(false);
-      setConfirmText('');
       Alert.alert(
         'Dummy Data Loaded',
         `Added ${res.addedCount} test entries across ${res.months} months (including today)${multiVehicle ? ' for both Car & Bike' : ''}.\n\nStored in local storage only — never uploaded to Cloud Backup.`
@@ -426,18 +302,14 @@ export default function ProfileScreen({ navigation, route }) {
     } catch (e) {
       console.error('Seed dummy data failed:', e);
       Alert.alert('Seed Failed', e?.message || 'Could not seed dummy data.');
-    } finally {
-      setLoading(false);
     }
-  };
+  }, [profile?.vehicle, setHasChangedVehicle, setMonth, setYear, refreshNotifications]);
 
-  const handleClearDummyData = async () => {
+  const handleClearDummyData = useCallback(async () => {
     try {
-      setLoading(true);
       const res = await clearDummyData();
       await refreshNotifications(res.entries, { reason: 'data-change' });
       setShowResetModal(false);
-      setConfirmText('');
       Alert.alert(
         'Dummy Data Cleared',
         res.removedCount > 0
@@ -447,10 +319,8 @@ export default function ProfileScreen({ navigation, route }) {
     } catch (e) {
       console.error('Clear dummy data failed:', e);
       Alert.alert('Clear Failed', e?.message || 'Could not clear dummy data.');
-    } finally {
-      setLoading(false);
     }
-  };
+  }, [refreshNotifications]);
 
   return (
     <View style={{ flex: 1, backgroundColor: C.bg, paddingTop: insets.top }}>
@@ -797,11 +667,7 @@ export default function ProfileScreen({ navigation, route }) {
           <TouchableOpacity 
             style={s.actionRowNoBorder} 
             activeOpacity={0.7} 
-            onPress={() => {
-              setResetStep(1);
-              setConfirmText('');
-              setShowResetModal(true);
-            }}
+            onPress={() => setShowResetModal(true)}
           >
             <View style={[s.actionIconWrap, { backgroundColor: `${C.error}15` }]}>
               <Feather name="alert-triangle" size={18} color={C.error} />
@@ -1042,401 +908,28 @@ export default function ProfileScreen({ navigation, route }) {
         </Pressable>
       </Modal>
 
-      {/* Cloud Auth Modal */}
-      <Modal visible={showAuthModal} transparent animationType="fade" onRequestClose={() => !authSubmitting && setShowAuthModal(false)}>
-        <KeyboardAvoidingView
-          style={{ flex: 1 }}
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        >
-          <Pressable style={s.modalOverlay} onPress={() => !authSubmitting && setShowAuthModal(false)}>
-            <Pressable style={[s.modalCard, { maxHeight: '86%' }]} onPress={e => e.stopPropagation()}>
-              <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-                <Text style={s.modalTitle}>
-                  {authMode === 'signup' ? 'Create Backup Account' : 'Cloud Backup Sign In'}
-                </Text>
-                <Text style={s.modalSub}>
-                  {authMode === 'signup'
-                    ? 'Create your account to safely back up your rides and profile.'
-                    : 'Sign in to sync or restore your rides across devices.'}
-                </Text>
+      {/* Cloud Auth Modal (isolated local state) */}
+      <CloudAuthModal
+        visible={showAuthModal}
+        onClose={closeAuthModal}
+        profile={profile}
+        signInWithGoogle={signInWithGoogle}
+        signInWithEmail={signInWithEmail}
+        signUpWithEmail={signUpWithEmail}
+        sendPasswordReset={sendPasswordReset}
+        showCloudDialog={showCloudDialog}
+      />
 
-                <TouchableOpacity
-                  style={[s.modalBtn, { backgroundColor: '#ffffff', flexDirection: 'row', justifyContent: 'center', gap: 10, marginBottom: 14 }]}
-                  onPress={handleGoogleSignIn}
-                  disabled={authSubmitting}
-                >
-                  <Ionicons name="logo-google" size={18} color="#111319" />
-                  <Text style={{ color: '#111319', fontWeight: '700', fontSize: 14 }}>Continue with Google</Text>
-                </TouchableOpacity>
-
-                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 14 }}>
-                  <View style={{ flex: 1, height: 1, backgroundColor: C.surfaceHigh }} />
-                  <Text style={{ color: C.textDim, fontSize: 12, marginHorizontal: 10 }}>or with email</Text>
-                  <View style={{ flex: 1, height: 1, backgroundColor: C.surfaceHigh }} />
-                </View>
-
-                {authMode === 'signup' && (
-                  <>
-                    <TextInput
-                      style={[s.modalInput, { marginBottom: 10 }]}
-                      value={authFullName}
-                      onChangeText={setAuthFullName}
-                      placeholder="Full name"
-                      placeholderTextColor={C.textDim}
-                      autoCapitalize="words"
-                      autoComplete="name"
-                      textContentType="name"
-                      importantForAutofill="yes"
-                      maxLength={25}
-                      editable={!authSubmitting}
-                    />
-                    <TextInput
-                      style={[s.modalInput, { marginBottom: 10 }]}
-                      value={authPhone}
-                      onChangeText={setAuthPhone}
-                      placeholder="Phone number (optional)"
-                      placeholderTextColor={C.textDim}
-                      keyboardType="phone-pad"
-                      autoComplete="tel"
-                      textContentType="telephoneNumber"
-                      importantForAutofill="yes"
-                      maxLength={20}
-                      editable={!authSubmitting}
-                    />
-                    <TextInput
-                      style={[s.modalInput, { marginBottom: 10 }]}
-                      value={authCity}
-                      onChangeText={setAuthCity}
-                      placeholder="City (optional, e.g. Lahore)"
-                      placeholderTextColor={C.textDim}
-                      autoCapitalize="words"
-                      maxLength={40}
-                      editable={!authSubmitting}
-                    />
-                  </>
-                )}
-
-                <TextInput
-                  style={[s.modalInput, { marginBottom: 10 }]}
-                  value={authEmail}
-                  onChangeText={setAuthEmail}
-                  placeholder="Email address"
-                  placeholderTextColor={C.textDim}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  autoComplete="email"
-                  textContentType="emailAddress"
-                  importantForAutofill="yes"
-                  editable={!authSubmitting}
-                />
-
-                <View style={[s.passwordInputWrap, { marginBottom: authMode === 'signup' ? 10 : 8 }]}>
-                  <TextInput
-                    style={s.passwordInputField}
-                    value={authPassword}
-                    onChangeText={setAuthPassword}
-                    placeholder="Password (min 6 characters)"
-                    placeholderTextColor={C.textDim}
-                    secureTextEntry={!showAuthPassword}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'}
-                    textContentType={authMode === 'signup' ? 'newPassword' : 'password'}
-                    importantForAutofill="yes"
-                    editable={!authSubmitting}
-                    onSubmitEditing={authMode === 'signin' ? handleEmailAuth : undefined}
-                  />
-                  <TouchableOpacity
-                    style={s.passwordEyeBtn}
-                    onPress={() => setShowAuthPassword((v) => !v)}
-                    hitSlop={10}
-                    disabled={authSubmitting}
-                  >
-                    <Feather name={showAuthPassword ? 'eye-off' : 'eye'} size={18} color={C.textDim} />
-                  </TouchableOpacity>
-                </View>
-
-                {authMode === 'signup' && (
-                  <View style={[s.passwordInputWrap, { marginBottom: 8 }]}>
-                    <TextInput
-                      style={s.passwordInputField}
-                      value={authConfirmPassword}
-                      onChangeText={setAuthConfirmPassword}
-                      placeholder="Confirm password"
-                      placeholderTextColor={C.textDim}
-                      secureTextEntry={!showAuthConfirmPassword}
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      autoComplete="new-password"
-                      textContentType="newPassword"
-                      importantForAutofill="yes"
-                      editable={!authSubmitting}
-                      onSubmitEditing={handleEmailAuth}
-                    />
-                    <TouchableOpacity
-                      style={s.passwordEyeBtn}
-                      onPress={() => setShowAuthConfirmPassword((v) => !v)}
-                      hitSlop={10}
-                      disabled={authSubmitting}
-                    >
-                      <Feather name={showAuthConfirmPassword ? 'eye-off' : 'eye'} size={18} color={C.textDim} />
-                    </TouchableOpacity>
-                  </View>
-                )}
-
-                {authErr ? (
-                  <Text style={{ color: C.error, fontSize: 12, marginBottom: 10 }}>{authErr}</Text>
-                ) : null}
-
-                <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
-                  <TouchableOpacity
-                    style={[s.modalBtn, { backgroundColor: '#282a30', flex: 1 }]}
-                    onPress={() => setShowAuthModal(false)}
-                    disabled={authSubmitting}
-                  >
-                    <Text style={{ color: C.textMuted, fontWeight: '600' }}>Cancel</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[s.modalBtn, { backgroundColor: C.primary, flex: 1, flexDirection: 'row', justifyContent: 'center', gap: 6 }]}
-                    onPress={handleEmailAuth}
-                    disabled={authSubmitting}
-                  >
-                    {authSubmitting ? <ActivityIndicator size="small" color="#0d0096" /> : null}
-                    <Text style={{ color: '#0d0096', fontWeight: '700' }}>
-                      {authMode === 'signup' ? 'Create Account' : 'Sign In'}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 14 }}>
-                  <TouchableOpacity
-                    onPress={() => {
-                      const nextMode = authMode === 'signin' ? 'signup' : 'signin';
-                      setAuthMode(nextMode);
-                      setShowAuthPassword(false);
-                      setShowAuthConfirmPassword(false);
-                      setAuthConfirmPassword('');
-                      setAuthErr('');
-                      if (nextMode === 'signup' && !authFullName && profile?.name && profile.name !== 'Driver') {
-                        setAuthFullName(profile.name);
-                      }
-                    }}
-                    disabled={authSubmitting}
-                  >
-                    <Text style={{ color: C.secondary, fontSize: 13, fontWeight: '600' }}>
-                      {authMode === 'signin' ? 'New here? Create account' : 'Already have an account? Sign in'}
-                    </Text>
-                  </TouchableOpacity>
-                  {authMode === 'signin' && (
-                    <TouchableOpacity onPress={handlePasswordReset} disabled={authSubmitting}>
-                      <Text style={{ color: C.textDim, fontSize: 13 }}>Forgot?</Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
-              </ScrollView>
-            </Pressable>
-          </Pressable>
-        </KeyboardAvoidingView>
-      </Modal>
-
-      {/* Reset Confirmation Modal */}
-      <Modal visible={showResetModal} transparent animationType="fade">
-        <Pressable style={s.modalOverlay} onPress={() => !loading && setShowResetModal(false)}>
-          <Pressable style={s.modalCard} onPress={e => e.stopPropagation()}>
-            {resetStep === 1 && (
-              <>
-                <Text style={[s.modalTitle, { color: C.error }]}>Reset All Data</Text>
-                <Text style={s.modalSub}>This will permanently delete:</Text>
-                <View style={{ marginBottom: 16 }}>
-                  <Text style={{ color: C.textDim, marginBottom: 4 }}>• Income & Expense history</Text>
-                  <Text style={{ color: C.textDim, marginBottom: 4 }}>• Analytics & Insights</Text>
-                  <Text style={{ color: C.textDim, marginBottom: 4 }}>• Notification & Export history</Text>
-                  <Text style={{ color: C.textDim, marginBottom: 4 }}>• Profile & App preferences</Text>
-                </View>
-                <Text style={[s.modalSub, { color: C.textPrimary, fontWeight: '600', marginBottom: 8 }]}>This will clear all local data on this phone.</Text>
-                <Text style={{ color: C.tertiary, fontSize: 12, lineHeight: 18, marginBottom: 8 }}>
-                  {user
-                    ? 'Your cloud backup will remain safe. Sign in again after resetting to restore it or start fresh.'
-                    : 'Tip: Sign in to Cloud Backup first if you want to restore your rides later.'}
-                </Text>
-                
-                <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
-                  <TouchableOpacity
-                    style={[s.modalBtn, { backgroundColor: '#282a30', flex: 1 }]}
-                    onPress={() => setShowResetModal(false)}
-                    disabled={loading}
-                  >
-                    <Text style={{ color: C.textMuted, fontWeight: '600' }}>Cancel</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[s.modalBtn, { backgroundColor: C.error, flex: 1 }]}
-                    onPress={() => setResetStep(2)}
-                  >
-                    <Text style={{ color: '#5c0006', fontWeight: '700' }}>Continue</Text>
-                  </TouchableOpacity>
-                </View>
-              </>
-            )}
-
-            {resetStep === 2 && (
-              <>
-                <Text style={[s.modalTitle, { color: C.error }]}>Confirm Reset</Text>
-                <Text style={s.modalSub}>Type RESET to continue</Text>
-                
-                <TextInput
-                  style={s.modalInput}
-                  value={confirmText}
-                  onChangeText={setConfirmText}
-                  placeholder='RESET'
-                  placeholderTextColor={C.textDim}
-                  autoCapitalize="none"
-                  editable={!loading}
-                />
-                
-                <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
-                  <TouchableOpacity
-                    style={[s.modalBtn, { backgroundColor: '#282a30', flex: 1 }]}
-                    onPress={() => setShowResetModal(false)}
-                    disabled={loading}
-                  >
-                    <Text style={{ color: C.textMuted, fontWeight: '600' }}>Cancel</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[
-                      s.modalBtn,
-                      {
-                        backgroundColor: confirmText.trim() === 'DEVMODE' ? C.primary : C.error,
-                        flex: 1,
-                      },
-                    ]}
-                    onPress={() => {
-                      if (confirmText.trim() === 'DEVMODE') {
-                        setResetStep('dev');
-                      } else if (confirmText === 'RESET') {
-                        setResetStep(3);
-                      }
-                    }}
-                    disabled={confirmText !== 'RESET' && confirmText.trim() !== 'DEVMODE'}
-                  >
-                    <Text
-                      style={{
-                        color:
-                          confirmText.trim() === 'DEVMODE'
-                            ? '#0d0096'
-                            : confirmText === 'RESET'
-                              ? '#5c0006'
-                              : C.textMuted,
-                        fontWeight: '700',
-                      }}
-                    >
-                      Continue
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              </>
-            )}
-
-            {resetStep === 'dev' && (
-              <>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                  <Text style={[s.modalTitle, { marginBottom: 0 }]}>Developer Mode</Text>
-                  <View style={{ backgroundColor: 'rgba(192, 193, 255, 0.16)', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 }}>
-                    <Text style={{ color: C.primary, fontSize: 10, fontWeight: '800', letterSpacing: 0.8 }}>TEST DATA</Text>
-                  </View>
-                </View>
-                <Text style={s.modalSub}>
-                  Populate 6 months of realistic income & expense entries (including today) across all categories & notes.
-                </Text>
-
-                <TouchableOpacity
-                  style={s.devBtn}
-                  activeOpacity={0.8}
-                  disabled={loading}
-                  onPress={() => handleSeedDummyData(false)}
-                >
-                  <Feather name="database" size={18} color={C.tertiary} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={s.devBtnText}>
-                      Seed 6 Months ({profile?.vehicle === 'bike' ? 'Bike' : 'Car'})
-                    </Text>
-                    <Text style={{ fontSize: 11, color: C.textDim, marginTop: 2 }}>
-                      Earnings, Bonus, Fuel, Food, Maintenance & {profile?.vehicle === 'bike' ? 'Puncture' : 'Car Wash'}
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={s.devBtn}
-                  activeOpacity={0.8}
-                  disabled={loading}
-                  onPress={() => handleSeedDummyData(true)}
-                >
-                  <MaterialCommunityIcons name="car-multiple" size={18} color={C.secondary} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={s.devBtnText}>Seed 6 Months (Car + Bike)</Text>
-                    <Text style={{ fontSize: 11, color: C.textDim, marginTop: 2 }}>
-                      Mixed Car & Bike months + unlocks History vehicle filter
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[s.devBtn, { borderColor: `${C.error}40` }]}
-                  activeOpacity={0.8}
-                  disabled={loading}
-                  onPress={handleClearDummyData}
-                >
-                  <Feather name="trash-2" size={18} color={C.error} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={[s.devBtnText, { color: C.error }]}>Clear Dummy Data Only</Text>
-                    <Text style={{ fontSize: 11, color: C.textDim, marginTop: 2 }}>
-                      Removes test entries while keeping your real entries
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[s.modalBtn, { backgroundColor: '#282a30', marginTop: 8 }]}
-                  onPress={() => setShowResetModal(false)}
-                  disabled={loading}
-                >
-                  {loading ? (
-                    <ActivityIndicator size="small" color={C.primary} />
-                  ) : (
-                    <Text style={{ color: C.textMuted, fontWeight: '600' }}>Close</Text>
-                  )}
-                </TouchableOpacity>
-              </>
-            )}
-
-            {resetStep === 3 && (
-              <>
-                <Text style={[s.modalTitle, { color: C.error }]}>Are you absolutely sure?</Text>
-                <Text style={s.modalSub}>RideXpense will return to its first-install state.</Text>
-                
-                <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
-                  <TouchableOpacity
-                    style={[s.modalBtn, { backgroundColor: '#282a30', flex: 1 }]}
-                    onPress={() => setShowResetModal(false)}
-                    disabled={loading}
-                  >
-                    <Text style={{ color: C.textMuted, fontWeight: '600' }}>Cancel</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[s.modalBtn, { backgroundColor: C.error, flex: 1, flexDirection: 'row', justifyContent: 'center', gap: 8 }]}
-                    onPress={handleReset}
-                    disabled={loading}
-                  >
-                    {loading ? <ActivityIndicator size="small" color="#fff" /> : null}
-                    <Text style={{ color: '#5c0006', fontWeight: '700' }}>Reset Everything</Text>
-                  </TouchableOpacity>
-                </View>
-              </>
-            )}
-          </Pressable>
-        </Pressable>
-      </Modal>
+      {/* Reset & Developer Mode Modal (isolated local state) */}
+      <ResetDataModal
+        visible={showResetModal}
+        onClose={closeResetModal}
+        user={user}
+        vehicle={profile?.vehicle}
+        onReset={handleReset}
+        onSeedDummyData={handleSeedDummyData}
+        onClearDummyData={handleClearDummyData}
+      />
 
     </View>
   );
