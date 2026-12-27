@@ -274,9 +274,21 @@ export async function consumeExportQuota(uid) {
       });
     }
   } catch (writeErr) {
-    // Firestore Security Rules rejected (e.g., server clock shows limit already reached)
+    // Firestore Security Rules rejected (e.g., server clock shows limit already reached or concurrent write)
     if (writeErr?.code === 'firestore/permission-denied' || /permission-denied/i.test(String(writeErr?.message || ''))) {
-      const refreshed = await fetchExportQuota(uid).catch(() => current);
+      const refreshed = await fetchExportQuota(uid).catch(() => null);
+      if (!refreshed) {
+        // Could not authoritatively confirm remaining quota — never falsely claim exhaustion (A12)
+        const verifyErr = new Error('Could not verify your export quota right now. Please check your connection and try again.');
+        verifyErr.code = 'EXPORT_OFFLINE';
+        throw verifyErr;
+      }
+      if (refreshed.remaining > 0) {
+        const conflictErr = new Error('Could not confirm your export right now. Please try again in a moment.');
+        conflictErr.code = 'EXPORT_CONFLICT';
+        conflictErr.quota = refreshed;
+        throw conflictErr;
+      }
       const err = new Error(
         refreshed.isFirstMonth
           ? `You have used all ${FIRST_MONTH_EXPORT_LIMIT} free exports for your first month.`

@@ -1,7 +1,7 @@
 import React, { useState, useCallback, useRef, useContext, useMemo } from 'react';
 import {
   View, Text, ScrollView, StyleSheet, TouchableOpacity,
-  Dimensions, Animated, PanResponder, Pressable, DeviceEventEmitter
+  Dimensions, Animated, PanResponder, Pressable, DeviceEventEmitter, AppState
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -253,9 +253,32 @@ export default function DashboardScreen({ navigation }) {
     const entriesSub = DeviceEventEmitter.addListener('ENTRIES_UPDATED', (nextList) => {
       if (Array.isArray(nextList)) setEntries(nextList);
     });
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        const latestDay = getTodayYmd();
+        setTodayKey((prev) => (prev === latestDay ? prev : latestDay));
+      }
+    });
+
+    // Foreground midnight rollover timer so Today summary refreshes even if tab stays active past 00:00 (A11)
+    let midnightTimer = null;
+    const scheduleMidnightTick = () => {
+      const curr = new Date();
+      const nextMidnight = new Date(curr.getFullYear(), curr.getMonth(), curr.getDate() + 1, 0, 0, 1, 0);
+      const waitMs = Math.max(1000, nextMidnight.getTime() - curr.getTime());
+      midnightTimer = setTimeout(() => {
+        const latestDay = getTodayYmd();
+        setTodayKey((prev) => (prev === latestDay ? prev : latestDay));
+        scheduleMidnightTick();
+      }, waitMs);
+    };
+    scheduleMidnightTick();
+
     return () => {
       syncSub.remove();
       entriesSub.remove();
+      appStateSub.remove();
+      if (midnightTimer) clearTimeout(midnightTimer);
     };
   }, [load]);
 
@@ -293,7 +316,8 @@ export default function DashboardScreen({ navigation }) {
 
     const diff = (c, p) => {
       if (!isEligible || !p) return null;
-      const d = c - p, pct = Math.round(Math.abs(d) / p * 100);
+      const d = c - p;
+      const pct = Math.round((Math.abs(d) / Math.abs(p)) * 100);
       return { up: d >= 0, pct };
     };
     return {
@@ -322,7 +346,7 @@ export default function DashboardScreen({ navigation }) {
     const getBreakdown = (type) => currentMonthEntries
       .filter(e => e.type === type)
       .reduce((totals, e) => {
-        totals[e.category] = (totals[e.category] || 0) + e.amount;
+        totals[e.category] = (totals[e.category] || 0) + (Number(e.amount) || 0);
         return totals;
       }, {});
 
@@ -468,10 +492,19 @@ export default function DashboardScreen({ navigation }) {
     registerTarget('net_savings', savingsCardRef);
     registerTarget('savings_rate', rateCardRef);
 
+    let replayTimer = null;
     const replaySub = DeviceEventEmitter.addListener('OPEN_APP_TUTORIAL', () => {
-      startTutorial();
+      // Scroll Dashboard cleanly to top BEFORE launching the spotlight tutorial so coordinates align
+      scrollRef.current?.scrollTo?.({ y: 0, animated: false });
+      if (replayTimer) clearTimeout(replayTimer);
+      replayTimer = setTimeout(() => {
+        startTutorial();
+      }, 120);
     });
-    return () => replaySub.remove();
+    return () => {
+      if (replayTimer) clearTimeout(replayTimer);
+      replaySub.remove();
+    };
   }, [registerTarget, startTutorial]);
 
   // Reset scroll offset to top when tutorial spotlights Dashboard cards

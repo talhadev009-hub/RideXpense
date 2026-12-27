@@ -3,15 +3,44 @@ import { DeviceEventEmitter } from 'react-native';
 import Constants from 'expo-constants';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { normalizeAvatarUri } from '../components/Avatar';
-import { getEntriesCached, saveEntriesCached } from './entriesStore';
+import { getEntriesCached, mutateEntriesCached, saveEntriesCached } from './entriesStore';
 
 const IS_EXPO_GO = Constants.appOwnership === 'expo' || Constants.executionEnvironment === 'storeClient';
 const LAST_SYNC_KEY = 'rt_cloud_last_sync';
-const BACKUP_MODE_KEY = 'rt_cloud_backup_mode'; // 'auto' | 'manual' (extensible later for 'daily' | 'weekly')
+const BACKUP_MODE_KEY = 'rt_cloud_backup_mode'; // 'auto' | 'manual'
+const BACKUP_FREQUENCY_KEY = 'rt_cloud_backup_frequency'; // 'daily' | 'weekly' | 'monthly'
 const SETTINGS_UPDATED_AT_KEY = 'rt_settings_updated_at';
-const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const SEVEN_DAYS_MS = 7 * DAY_MS;
+const BACKUP_FREQUENCY_MS = {
+  daily: DAY_MS,
+  weekly: 7 * DAY_MS,
+  monthly: 30 * DAY_MS,
+};
 const DEV_ENTRY_PREFIX = 'dev_seed_';
 const MAX_PHOTO_DATA_LEN = 200000;
+
+let cloudSessionGeneration = 0;
+let approvedCloudUid = null;
+let pendingDeletesQueue = Promise.resolve();
+
+export function setCloudSessionApproved(uid, allowed) {
+  if (allowed && uid) {
+    approvedCloudUid = String(uid);
+  } else {
+    approvedCloudUid = null;
+    cloudSessionGeneration += 1;
+  }
+}
+
+export function invalidateCloudSession() {
+  approvedCloudUid = null;
+  cloudSessionGeneration += 1;
+}
+
+export function isCloudWriteApproved(uid) {
+  return Boolean(uid && approvedCloudUid && String(uid) === approvedCloudUid);
+}
 
 const REPORT_PREF_KEYS = ['showProfilePhoto', 'showDriverType', 'showPlatform'];
 const NOTIFICATION_SETTING_KEYS = [
@@ -135,6 +164,18 @@ async function writePendingDeletedIds(uid, idsSet) {
   } catch {
     // Non-fatal
   }
+}
+
+function modifyPendingDeletedIds(uid, mutator) {
+  if (!uid) return Promise.resolve(new Set());
+  const task = pendingDeletesQueue.then(async () => {
+    const current = await readPendingDeletedIds(uid);
+    mutator(current);
+    await writePendingDeletedIds(uid, current);
+    return current;
+  });
+  pendingDeletesQueue = task.catch(() => {});
+  return task;
 }
 
 export function sanitizeReportPreferencesForCloud(prefs) {
@@ -331,52 +372,99 @@ export async function setBackupMode(mode) {
   return clean;
 }
 
+export function normalizeBackupFrequency(freq) {
+  if (freq === 'weekly' || freq === 'monthly' || freq === 'daily') return freq;
+  return 'daily';
+}
+
+export async function getBackupFrequency() {
+  try {
+    const freq = await AsyncStorage.getItem(BACKUP_FREQUENCY_KEY);
+    return normalizeBackupFrequency(freq);
+  } catch {
+    return 'daily';
+  }
+}
+
+export async function setBackupFrequency(freq) {
+  const clean = normalizeBackupFrequency(freq);
+  try {
+    await AsyncStorage.setItem(BACKUP_FREQUENCY_KEY, clean);
+  } catch {}
+  return clean;
+}
+
+/**
+ * Determines whether a scheduled automatic backup is due.
+ * - 'daily': prioritized for night before midnight (21:00–23:59 local time) once per day,
+ *   or immediately if a previous day's backup was missed (e.g., offline overnight) or >= 24h elapsed.
+ * - 'weekly': due every 7 days.
+ * - 'monthly': due every 30 days.
+ */
+export function isScheduledBackupDue(lastSyncedIso, frequency = 'daily', nowMs = Date.now()) {
+  if (!lastSyncedIso) return true;
+  const lastMs = parseDateMs(lastSyncedIso);
+  if (!lastMs) return true;
+  if (nowMs < lastMs) return false;
+
+  const cleanFreq = normalizeBackupFrequency(frequency);
+  if (cleanFreq === 'daily') {
+    const lastDate = new Date(lastMs);
+    const nowDate = new Date(nowMs);
+    const startOfLastDay = new Date(lastDate.getFullYear(), lastDate.getMonth(), lastDate.getDate()).getTime();
+    const startOfNowDay = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime();
+    const dayDiff = Math.round((startOfNowDay - startOfLastDay) / DAY_MS);
+
+    // Already backed up today
+    if (dayDiff <= 0) return false;
+    // Missed at least one full day (e.g. offline last night) -> sync immediately when internet returns
+    if (dayDiff >= 2) return true;
+    // Next calendar day: prioritize night before midnight (21:00–23:59) or >= 24h elapsed
+    return nowDate.getHours() >= 21 || nowMs - lastMs >= DAY_MS;
+  }
+
+  const intervalMs = BACKUP_FREQUENCY_MS[cleanFreq] || DAY_MS;
+  return nowMs - lastMs >= intervalMs;
+}
+
+async function checkAndNotifyAutoBackupDue() {
+  const [mode, freq, lastSync] = await Promise.all([
+    getBackupMode(),
+    getBackupFrequency(),
+    getLastSyncTime(),
+  ]);
+  if (mode !== 'auto') return false;
+  if (isScheduledBackupDue(lastSync, freq)) {
+    DeviceEventEmitter.emit('AUTO_BACKUP_DUE');
+    return true;
+  }
+  return false;
+}
+
 export async function syncEntryUpsert(uid, entry) {
-  if (!uid) return;
+  if (!uid || !isCloudWriteApproved(uid)) return;
   const clean = sanitizeEntryForCloud(entry);
   if (!clean) return;
   try {
     // If this ID was previously queued for deletion while offline, unqueue it
-    const pendingDeletes = await readPendingDeletedIds(uid);
-    if (pendingDeletes.has(clean.id)) {
+    await modifyPendingDeletedIds(uid, (pendingDeletes) => {
       pendingDeletes.delete(clean.id);
-      await writePendingDeletedIds(uid, pendingDeletes);
-    }
+    });
 
-    // In Manual backup mode, keep entry local until user presses "Back Up Now"
-    const mode = await getBackupMode();
-    if (mode === 'manual') return;
-
-    const db = getDb();
-    if (!db) return;
-    const ref = firestoreModule.doc(db, 'users', uid, 'entries', clean.id);
-    await firestoreModule.setDoc(ref, clean, { merge: true });
-    await AsyncStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
+    // Respect Manual mode and Automatic schedule frequency (daily / weekly / monthly):
+    // When due, trigger a full scheduled backup so all queued changes sync atomically.
+    await checkAndNotifyAutoBackupDue();
   } catch {
     // Offline or unavailable: local AsyncStorage remains source of truth
   }
 }
 
 export async function syncEntriesBatchUpsert(uid, entriesList) {
-  if (!uid || !Array.isArray(entriesList) || entriesList.length === 0) return;
+  if (!uid || !isCloudWriteApproved(uid) || !Array.isArray(entriesList) || entriesList.length === 0) return;
   const cleaned = entriesList.map(sanitizeEntryForCloud).filter(Boolean);
   if (cleaned.length === 0) return;
   try {
-    const mode = await getBackupMode();
-    if (mode === 'manual') return;
-
-    const db = getDb();
-    if (!db) return;
-    for (let i = 0; i < cleaned.length; i += 400) {
-      const chunk = cleaned.slice(i, i + 400);
-      const batch = firestoreModule.writeBatch(db);
-      for (const item of chunk) {
-        const ref = firestoreModule.doc(db, 'users', uid, 'entries', item.id);
-        batch.set(ref, item, { merge: true });
-      }
-      await batch.commit();
-    }
-    await AsyncStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
+    await checkAndNotifyAutoBackupDue();
   } catch {
     // Offline or unavailable: next syncAllWithCloud will upload via updatedAt comparison
   }
@@ -387,34 +475,21 @@ export async function syncEntryDelete(uid, entryId) {
   const cleanId = String(entryId).trim().slice(0, 64);
   if (!cleanId || cleanId.startsWith(DEV_ENTRY_PREFIX)) return;
 
-  // Record tombstone immediately so offline or manual-mode deletions never resurrect on next sync
-  const pendingDeletes = await readPendingDeletedIds(uid);
-  pendingDeletes.add(cleanId);
-  await writePendingDeletedIds(uid, pendingDeletes);
+  // Always record local deletion tombstone for the signed-in UID (even while passive inspection is pending - #04)
+  await modifyPendingDeletedIds(uid, (pendingDeletes) => {
+    pendingDeletes.add(cleanId);
+  });
 
+  if (!isCloudWriteApproved(uid)) return;
   try {
-    const mode = await getBackupMode();
-    if (mode === 'manual') return;
-
-    const db = getDb();
-    if (!db) return;
-    const ref = firestoreModule.doc(db, 'users', uid, 'entries', cleanId);
-    await firestoreModule.deleteDoc(ref);
-
-    // Confirm tombstone removal once server/SDK delete completes
-    const latestPending = await readPendingDeletedIds(uid);
-    if (latestPending.has(cleanId)) {
-      latestPending.delete(cleanId);
-      await writePendingDeletedIds(uid, latestPending);
-    }
-    await AsyncStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
+    await checkAndNotifyAutoBackupDue();
   } catch {
     // Offline or failed: tombstone remains queued for next syncAllWithCloud
   }
 }
 
 export async function syncProfileUpsert(uid, profile, profileImage = undefined) {
-  if (!uid) return;
+  if (!uid || !isCloudWriteApproved(uid)) return;
   const preparedImage = await prepareImageForCloud(profileImage);
   const clean = sanitizeProfileForCloud(profile, preparedImage);
   if (!clean) return;
@@ -440,7 +515,7 @@ export async function syncProfileUpsert(uid, profile, profileImage = undefined) 
       { merge: true }
     );
     await batch.commit();
-    await AsyncStorage.setItem(LAST_SYNC_KEY, nowIso);
+    // Do NOT advance LAST_SYNC_KEY on profile-only writes so ride backup schedule is never postponed (#06)
   } catch {
     // Non-fatal
   }
@@ -451,7 +526,7 @@ export async function syncSettingsUpsert(uid, { reportPreferences, notificationS
   try {
     await AsyncStorage.setItem(SETTINGS_UPDATED_AT_KEY, nowIso);
   } catch {}
-  if (!uid) return;
+  if (!uid || !isCloudWriteApproved(uid)) return;
 
   try {
     const db = getDb();
@@ -524,10 +599,36 @@ export async function purgeCloudBackup(uid) {
 }
 
 /**
- * Inspects whether a cloud backup exists for `uid`.
- * If a previous refusal passed its 7-day window, immediately purges the backup.
+ * Fetches authoritative network time from Google's HTTP Date header so a wrong
+ * phone clock can never prematurely purge a 7-day refused backup (N01).
  */
-export async function inspectCloudBackup(uid) {
+async function fetchServerNowMs() {
+  try {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
+    const resp = await fetch('https://www.google.com/generate_204', {
+      method: 'HEAD',
+      cache: 'no-store',
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    if (timer) clearTimeout(timer);
+    const dateHeader = resp?.headers?.get?.('date');
+    if (dateHeader) {
+      const ms = Date.parse(dateHeader);
+      if (Number.isFinite(ms) && ms > 1700000000000) return ms;
+    }
+  } catch {
+    // Offline or timed out
+  }
+  return null;
+}
+
+/**
+ * Inspects whether a cloud backup exists for `uid`.
+ * Uses authoritative server time before purging an expired 7-day refusal (N01).
+ * On passive startup (`passiveOnly: true`), skips the full entries scan when no refusal is pending.
+ */
+export async function inspectCloudBackup(uid, { passiveOnly = false } = {}) {
   if (!uid) return { hasBackup: false, entryCount: 0, profileName: null, deleteAfter: null, purgedExpired: false };
 
   const db = getDb();
@@ -539,10 +640,11 @@ export async function inspectCloudBackup(uid) {
   const backupStateSnap = await firestoreModule.getDoc(backupStateRef);
   const backupState = backupStateSnap.exists() ? backupStateSnap.data() : null;
 
-  // Enforce 7-day expiration if previously refused
+  // Enforce 7-day expiration if previously refused — ONLY with authoritative server time (N01)
   if (backupState?.status === 'pending_deletion') {
     const deleteAfterMs = parseDateMs(backupState.deleteAfter);
-    if (deleteAfterMs && Date.now() >= deleteAfterMs) {
+    const serverNowMs = await fetchServerNowMs();
+    if (deleteAfterMs && serverNowMs && serverNowMs >= deleteAfterMs) {
       await purgeCloudBackup(uid);
       return {
         hasBackup: false,
@@ -553,6 +655,16 @@ export async function inspectCloudBackup(uid) {
         purgedExpired: true,
       };
     }
+  } else if (passiveOnly) {
+    // Passive startup with no pending deletion: skip redundant full entries scan (avoids double query)
+    return {
+      hasBackup: false,
+      entryCount: 0,
+      profileName: null,
+      vehicle: null,
+      deleteAfter: null,
+      purgedExpired: false,
+    };
   }
 
   const [entriesSnap, profileSnap] = await Promise.all([
@@ -577,7 +689,7 @@ export async function inspectCloudBackup(uid) {
 /**
  * Marks the user's existing cloud backup for deletion after 7 days.
  * Stamps `expireAt` (compatible with Firestore TTL) on all backup documents
- * and records `meta/backupState` so client-side enforcement also purges it after 7 days.
+ * and records `meta/backupState` using authoritative server time when available (N01).
  */
 export async function refuseAndScheduleBackupDeletion(uid) {
   if (!uid) return null;
@@ -586,13 +698,18 @@ export async function refuseAndScheduleBackupDeletion(uid) {
     throw new Error('Firebase Firestore native module is not available in this build.');
   }
 
-  const now = new Date();
+  const serverNowMs = await fetchServerNowMs();
+  if (!serverNowMs) {
+    // Never stamp a 7-day deletion deadline from an unverified phone clock (#02)
+    throw new Error('Internet connection is required to verify the 7-day backup grace period. Please try again.');
+  }
+  const now = new Date(serverNowMs);
   const deleteAfterDate = new Date(now.getTime() + SEVEN_DAYS_MS);
   const nowISO = now.toISOString();
   const deleteAfterISO = deleteAfterDate.toISOString();
   const expireAtTs = makeTimestamp(deleteAfterDate);
 
-  // Stamp expireAt on all existing entries (for Firestore TTL)
+  // Stamp expireAt on all existing entries (for Firestore TTL) without overwriting content updatedAt (R06)
   const entriesSnap = await firestoreModule.getDocs(
     firestoreModule.collection(db, 'users', uid, 'entries')
   );
@@ -601,7 +718,7 @@ export async function refuseAndScheduleBackupDeletion(uid) {
     const chunk = docs.slice(i, i + 400);
     const batch = firestoreModule.writeBatch(db);
     for (const d of chunk) {
-      batch.set(d.ref, { expireAt: expireAtTs, updatedAt: nowISO }, { merge: true });
+      batch.set(d.ref, { expireAt: expireAtTs }, { merge: true });
     }
     await batch.commit();
   }
@@ -620,13 +737,13 @@ export async function refuseAndScheduleBackupDeletion(uid) {
 
   const metaBatch = firestoreModule.writeBatch(db);
   if (userRootSnap.exists()) {
-    metaBatch.set(userRootRef, { uid, expireAt: expireAtTs, updatedAt: nowISO }, { merge: true });
+    metaBatch.set(userRootRef, { uid, expireAt: expireAtTs }, { merge: true });
   }
   if (profileSnap.exists()) {
-    metaBatch.set(profileRef, { expireAt: expireAtTs, updatedAt: nowISO }, { merge: true });
+    metaBatch.set(profileRef, { expireAt: expireAtTs }, { merge: true });
   }
   if (settingsSnap.exists()) {
-    metaBatch.set(settingsRef, { expireAt: expireAtTs, updatedAt: nowISO }, { merge: true });
+    metaBatch.set(settingsRef, { expireAt: expireAtTs }, { merge: true });
   }
   metaBatch.set(backupStateRef, {
     status: 'pending_deletion',
@@ -643,7 +760,7 @@ export async function refuseAndScheduleBackupDeletion(uid) {
 /**
  * Full two-way merge / restore between local AsyncStorage and Cloud Firestore.
  * Clears any pending 7-day deletion schedule on restore, flushes offline tombstones,
- * resolves timestamps across devices, and avoids redundant quota writes.
+ * resolves timestamps across devices, and avoids overwriting concurrent local edits.
  */
 export async function syncAllWithCloud(uid, { isRestore = false, email = null } = {}) {
   if (!uid) return { synced: false, uploadedCount: 0, downloadedCount: 0 };
@@ -653,14 +770,16 @@ export async function syncAllWithCloud(uid, { isRestore = false, email = null } 
     throw new Error('Firebase Firestore native module is not available in this build.');
   }
 
-  // 0. Clear pending deletion state only when restoring a previously-refused/existing backup
-  if (isRestore) {
-    const backupStateRef = firestoreModule.doc(db, 'users', uid, 'meta', 'backupState');
-    await firestoreModule.deleteDoc(backupStateRef).catch(() => {});
-    await writePendingDeletedIds(uid, new Set());
+  const sessionGen = cloudSessionGeneration;
+  const isSessionStale = () =>
+    sessionGen !== cloudSessionGeneration || approvedCloudUid !== String(uid);
+
+  if (isSessionStale()) {
+    return { synced: false, aborted: true, uploadedCount: 0, downloadedCount: 0 };
   }
 
-  // 0b. Flush any offline-deleted entry tombstones so deleted entries never resurrect
+  // 0. Flush any offline-deleted entry tombstones on ordinary sync (remove only flushed IDs - R02).
+  //    On restore, preserve backupState & pendingDeletedIds until entries/profile/settings succeed (A7).
   const pendingDeletedIds = isRestore ? new Set() : await readPendingDeletedIds(uid);
   if (pendingDeletedIds.size > 0) {
     const idsToDelete = Array.from(pendingDeletedIds);
@@ -672,20 +791,34 @@ export async function syncAllWithCloud(uid, { isRestore = false, email = null } 
       }
       await batch.commit();
     }
-    await writePendingDeletedIds(uid, new Set());
+    await modifyPendingDeletedIds(uid, (latest) => {
+      for (const delId of idsToDelete) {
+        latest.delete(delId);
+      }
+    });
+  }
+
+  if (isSessionStale()) {
+    return { synced: false, aborted: true, uploadedCount: 0, downloadedCount: 0 };
   }
 
   // 1. Sync Entries (union merge by entry.id + updatedAt conflict resolution)
-  const localEntries = await getEntriesCached();
+  const initialLocalEntries = await getEntriesCached();
+  const initialLocalMap = new Map();
   const localMap = new Map();
-  for (const item of localEntries) {
+  for (const item of initialLocalEntries) {
     if (!pendingDeletedIds.has(item.id)) {
+      initialLocalMap.set(item.id, item);
       localMap.set(item.id, item);
     }
   }
 
   const entriesCol = firestoreModule.collection(db, 'users', uid, 'entries');
   const snapshot = await firestoreModule.getDocs(entriesCol);
+  if (isSessionStale()) {
+    return { synced: false, aborted: true, uploadedCount: 0, downloadedCount: 0 };
+  }
+
   const remoteMap = new Map();
   const clearExpireDocs = [];
   snapshot.forEach((docSnap) => {
@@ -700,20 +833,19 @@ export async function syncAllWithCloud(uid, { isRestore = false, email = null } 
     }
   });
 
-  // Clear expireAt on any previously-scheduled-for-deletion remote entries
+  // Clear expireAt on any previously-scheduled-for-deletion remote entries WITHOUT bumping content updatedAt (R06)
   for (let i = 0; i < clearExpireDocs.length; i += 400) {
     const chunk = clearExpireDocs.slice(i, i + 400);
     const batch = firestoreModule.writeBatch(db);
-    const clearIso = new Date().toISOString();
     for (const ref of chunk) {
-      batch.set(ref, { expireAt: null, updatedAt: clearIso }, { merge: true });
+      batch.set(ref, { expireAt: null }, { merge: true });
     }
     await batch.commit();
   }
 
   // Upload any local-only or newer-local entries in chunks of 400 (Firestore batch limit is 500)
   const toUpload = [];
-  let updatedFromRemoteCount = 0;
+  const remoteWinners = new Map();
   for (const [id, entry] of localMap.entries()) {
     const remoteEntry = remoteMap.get(id);
     if (!remoteEntry) {
@@ -722,20 +854,23 @@ export async function syncAllWithCloud(uid, { isRestore = false, email = null } 
     } else {
       const localTs = parseDateMs(entry.updatedAt) || 0;
       const remoteTs = parseDateMs(remoteEntry.updatedAt) || 0;
-      // Also upload if local entry gained a vehicle tag that remote lacks
+      // Preserve a valid local vehicle tag even on restore when remote lacks one (A8)
       const localHasNewVehicle =
-        !isRestore &&
         (entry.vehicle === 'car' || entry.vehicle === 'bike') &&
         !remoteEntry.vehicle;
 
       // Preserve newer local edits even during restore so local changes are never overwritten
-      if (localTs > remoteTs || (!isRestore && localHasNewVehicle)) {
+      if (localTs > remoteTs) {
         const clean = sanitizeEntryForCloud(entry);
         if (clean) toUpload.push(clean);
       } else if (remoteTs > localTs || (isRestore && localTs === 0)) {
         const remoteAmt = Number(remoteEntry.amount);
         if (Number.isFinite(remoteAmt) && remoteAmt > 0) {
-          localMap.set(id, {
+          const adoptedVehicle =
+            remoteEntry.vehicle === 'car' || remoteEntry.vehicle === 'bike'
+              ? remoteEntry.vehicle
+              : (localHasNewVehicle ? entry.vehicle : undefined);
+          const mergedRemote = {
             id: remoteEntry.id,
             type: remoteEntry.type === 'income' ? 'income' : 'expense',
             amount: remoteAmt,
@@ -743,10 +878,18 @@ export async function syncAllWithCloud(uid, { isRestore = false, email = null } 
             date: remoteEntry.date,
             note: remoteEntry.note || '',
             ...(typeof remoteEntry.updatedAt === 'string' ? { updatedAt: remoteEntry.updatedAt } : {}),
-            ...(remoteEntry.vehicle === 'car' || remoteEntry.vehicle === 'bike' ? { vehicle: remoteEntry.vehicle } : {}),
-          });
-          updatedFromRemoteCount += 1;
+            ...(adoptedVehicle ? { vehicle: adoptedVehicle } : {}),
+          };
+          remoteWinners.set(id, mergedRemote);
+          // If remote won content but lacked vehicle tag, upload merged result (preserving remote content - R06)
+          if (localHasNewVehicle) {
+            const clean = sanitizeEntryForCloud(mergedRemote);
+            if (clean) toUpload.push(clean);
+          }
         }
+      } else if (localHasNewVehicle) {
+        const clean = sanitizeEntryForCloud(entry);
+        if (clean) toUpload.push(clean);
       }
     }
   }
@@ -761,36 +904,83 @@ export async function syncAllWithCloud(uid, { isRestore = false, email = null } 
     await batch.commit();
   }
 
-  // Download any remote-only entries into local AsyncStorage
-  let downloadedCount = 0;
-  for (const [id, remoteEntry] of remoteMap.entries()) {
-    if (!localMap.has(id)) {
-      const remoteAmt = Number(remoteEntry.amount);
-      if (
-        Number.isFinite(remoteAmt) &&
-        remoteAmt > 0 &&
-        typeof remoteEntry.date === 'string' &&
-        /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(remoteEntry.date)
-      ) {
-        localMap.set(id, {
-          id: remoteEntry.id,
-          type: remoteEntry.type === 'income' ? 'income' : 'expense',
-          amount: remoteAmt,
-          category: String(remoteEntry.category || 'Other'),
-          date: remoteEntry.date,
-          note: remoteEntry.note || '',
-          ...(typeof remoteEntry.updatedAt === 'string' ? { updatedAt: remoteEntry.updatedAt } : {}),
-          ...(remoteEntry.vehicle === 'car' || remoteEntry.vehicle === 'bike' ? { vehicle: remoteEntry.vehicle } : {}),
-        });
-        downloadedCount += 1;
-      }
-    }
+  if (isSessionStale()) {
+    return { synced: false, aborted: true, uploadedCount: toUpload.length, downloadedCount: 0 };
   }
 
-  const mergedEntries = Array.from(localMap.values());
-  const localCountChanged = mergedEntries.length !== localEntries.length;
-  if (downloadedCount > 0 || updatedFromRemoteCount > 0 || localCountChanged || isRestore) {
-    await saveEntriesCached(mergedEntries);
+  // Merge remote entries onto the LATEST local entries inside a serialized transaction so
+  // concurrent local adds, edits, and deletes made during network I/O are never lost (R01).
+  let downloadedCount = 0;
+  let updatedFromRemoteCount = 0;
+  const latestPendingDeletes = isRestore ? new Set() : await readPendingDeletedIds(uid);
+  const mergedEntries = await mutateEntriesCached((latestLocalEntries) => {
+    if (isSessionStale()) return null;
+
+    const latestMap = new Map();
+    for (const item of latestLocalEntries) {
+      if (!latestPendingDeletes.has(item.id)) {
+        latestMap.set(item.id, item);
+      }
+    }
+
+    // Apply remote winners only if local entry was not edited concurrently after sync started
+    for (const [id, mergedRemote] of remoteWinners.entries()) {
+      if (latestPendingDeletes.has(id)) continue;
+      const currentLocal = latestMap.get(id);
+      if (!currentLocal) {
+        // Entry was deleted locally while sync was in flight — do not resurrect
+        continue;
+      }
+      const initialLocal = initialLocalMap.get(id);
+      const currentLocalTs = parseDateMs(currentLocal.updatedAt) || 0;
+      const initialLocalTs = parseDateMs(initialLocal?.updatedAt) || 0;
+      const remoteTs = parseDateMs(mergedRemote.updatedAt) || 0;
+      if (currentLocalTs > initialLocalTs && currentLocalTs >= remoteTs) {
+        // Local edit happened during sync and is newer — keep it
+        continue;
+      }
+      latestMap.set(id, mergedRemote);
+      updatedFromRemoteCount += 1;
+    }
+
+    // Download remote-only entries (skipping any deleted locally during sync)
+    for (const [id, remoteEntry] of remoteMap.entries()) {
+      if (latestPendingDeletes.has(id)) continue;
+      if (!latestMap.has(id)) {
+        // If it existed in initialLocalMap but is gone from latestMap, user deleted it mid-sync
+        if (initialLocalMap.has(id)) continue;
+        const remoteAmt = Number(remoteEntry.amount);
+        if (
+          Number.isFinite(remoteAmt) &&
+          remoteAmt > 0 &&
+          typeof remoteEntry.date === 'string' &&
+          /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(remoteEntry.date)
+        ) {
+          latestMap.set(id, {
+            id: remoteEntry.id,
+            type: remoteEntry.type === 'income' ? 'income' : 'expense',
+            amount: remoteAmt,
+            category: String(remoteEntry.category || 'Other'),
+            date: remoteEntry.date,
+            note: remoteEntry.note || '',
+            ...(typeof remoteEntry.updatedAt === 'string' ? { updatedAt: remoteEntry.updatedAt } : {}),
+            ...(remoteEntry.vehicle === 'car' || remoteEntry.vehicle === 'bike' ? { vehicle: remoteEntry.vehicle } : {}),
+          });
+          downloadedCount += 1;
+        }
+      }
+    }
+
+    const resultList = Array.from(latestMap.values());
+    const localCountChanged = resultList.length !== latestLocalEntries.length;
+    if (downloadedCount > 0 || updatedFromRemoteCount > 0 || localCountChanged || isRestore) {
+      return resultList;
+    }
+    return null;
+  });
+
+  if (isSessionStale()) {
+    return { synced: false, aborted: true, uploadedCount: toUpload.length, downloadedCount };
   }
 
   // 2. Sync Profile (name, vehicle, gender, platforms, avatarId / photoData, updatedAt)
@@ -800,6 +990,9 @@ export async function syncAllWithCloud(uid, { isRestore = false, email = null } 
     AsyncStorage.getItem('rt_profile_image'),
     firestoreModule.getDoc(profileRef),
   ]);
+  if (isSessionStale()) {
+    return { synced: false, aborted: true, uploadedCount: toUpload.length, downloadedCount };
+  }
   const parsedLocalProfile = safeParseJson(localProfileRaw, null);
   const localProfile =
     parsedLocalProfile && typeof parsedLocalProfile === 'object' && !Array.isArray(parsedLocalProfile)
@@ -848,7 +1041,7 @@ export async function syncAllWithCloud(uid, { isRestore = false, email = null } 
     if (remoteProfile.expireAt) {
       await firestoreModule.setDoc(
         profileRef,
-        { expireAt: null, updatedAt: new Date().toISOString() },
+        { expireAt: null },
         { merge: true }
       );
     }
@@ -928,35 +1121,46 @@ export async function syncAllWithCloud(uid, { isRestore = false, email = null } 
 
   const settingsPatch = {};
   let shouldWriteSettings = false;
+  let settingsContentChanged = false;
+  let adoptedRemoteSettings = false;
   let mergedReportPreferences = localCleanPrefs;
   let mergedNotificationSettings = localCleanNotif;
+
+  if (isSessionStale()) {
+    return { synced: false, aborted: true, uploadedCount: toUpload.length, downloadedCount };
+  }
 
   // Report Preferences two-way resolution
   if (remoteCleanPrefs && (isRestore || !localCleanPrefs || remoteSettingsIsNewer)) {
     mergedReportPreferences = remoteCleanPrefs;
+    adoptedRemoteSettings = true;
     if (!isPlainBoolMapEqual(remoteCleanPrefs, localCleanPrefs)) {
       await AsyncStorage.setItem('rt_report_preferences', JSON.stringify(remoteCleanPrefs));
     }
   } else if (localCleanPrefs && !isPlainBoolMapEqual(localCleanPrefs, remoteCleanPrefs)) {
     settingsPatch.reportPreferences = localCleanPrefs;
     shouldWriteSettings = true;
+    settingsContentChanged = true;
   }
 
   // Notification Settings two-way resolution
   if (remoteCleanNotif && (isRestore || !localCleanNotif || remoteSettingsIsNewer)) {
     mergedNotificationSettings = remoteCleanNotif;
+    adoptedRemoteSettings = true;
     if (!isPlainBoolMapEqual(remoteCleanNotif, localCleanNotif)) {
       await AsyncStorage.setItem('rt_notification_settings', JSON.stringify(remoteCleanNotif));
     }
   } else if (localCleanNotif && !isPlainBoolMapEqual(localCleanNotif, remoteCleanNotif)) {
     settingsPatch.notificationSettings = localCleanNotif;
     shouldWriteSettings = true;
+    settingsContentChanged = true;
   }
 
   // App Rating status resolution (monotonic true)
   if (localRated && !remoteRated) {
     settingsPatch.hasRatedApp = true;
     shouldWriteSettings = true;
+    settingsContentChanged = true;
   }
 
   if (remoteSettings?.expireAt) {
@@ -967,10 +1171,15 @@ export async function syncAllWithCloud(uid, { isRestore = false, email = null } 
   const syncedAt = new Date().toISOString();
   if (shouldWriteSettings) {
     settingsPatch.expireAt = null;
-    settingsPatch.updatedAt = syncedAt;
+    // Only stamp updatedAt when settings content actually changed — expiry-only cleanup leaves updatedAt intact (A8)
+    if (settingsContentChanged) {
+      settingsPatch.updatedAt = syncedAt;
+    }
     await firestoreModule.setDoc(settingsRef, settingsPatch, { merge: true });
-    await AsyncStorage.setItem(SETTINGS_UPDATED_AT_KEY, syncedAt);
-  } else if (remoteSettingsTs > 0 && !localSettingsTsRaw) {
+    if (settingsContentChanged) {
+      await AsyncStorage.setItem(SETTINGS_UPDATED_AT_KEY, syncedAt);
+    }
+  } else if (remoteSettingsTs > 0 && (adoptedRemoteSettings || !localSettingsTsRaw)) {
     const remoteIso =
       typeof remoteSettings?.updatedAt === 'string' ? remoteSettings.updatedAt : syncedAt;
     await AsyncStorage.setItem(SETTINGS_UPDATED_AT_KEY, remoteIso);
@@ -1033,11 +1242,25 @@ export async function syncAllWithCloud(uid, { isRestore = false, email = null } 
     );
   }
 
+  if (isSessionStale()) {
+    return { synced: false, aborted: true, uploadedCount: toUpload.length, downloadedCount };
+  }
+
+  // On restore, require acknowledged deletion of meta/backupState BEFORE reporting restore success (#01)
+  if (isRestore) {
+    const backupStateRef = firestoreModule.doc(db, 'users', uid, 'meta', 'backupState');
+    await firestoreModule.deleteDoc(backupStateRef);
+    await modifyPendingDeletedIds(uid, (set) => set.clear());
+  }
+
   await AsyncStorage.setItem(LAST_SYNC_KEY, syncedAt);
+
+  // Use the latest committed entries snapshot so saves made during profile/settings I/O are never clobbered on screen (A1)
+  const latestCommittedEntries = await getEntriesCached().catch(() => mergedEntries);
 
   // Notify active screens/contexts to refresh
   DeviceEventEmitter.emit('CLOUD_DATA_SYNCED', {
-    entries: mergedEntries,
+    entries: latestCommittedEntries,
     profile: mergedProfile,
     profileImage: mergedProfileImage,
     reportPreferences: mergedReportPreferences || undefined,
@@ -1052,7 +1275,7 @@ export async function syncAllWithCloud(uid, { isRestore = false, email = null } 
   if (isRestore && mergedProfile) {
     DeviceEventEmitter.emit('CLOUD_BACKUP_RESTORED', {
       profile: mergedProfile,
-      entryCount: mergedEntries.length,
+      entryCount: latestCommittedEntries.length,
     });
   }
 

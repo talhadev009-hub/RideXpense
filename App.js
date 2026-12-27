@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { DarkTheme, NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import * as Notifications from 'expo-notifications';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -106,6 +106,50 @@ export default function App() {
   const [status, setStatus] = useState('loading'); // 'loading' | 'onboarding' | 'main'
   const [activeRoute, setActiveRoute] = useState('Dashboard');
   const routeNameRef = useRef(null);
+  const pendingNotificationResponseRef = useRef(null);
+  const handledNotificationIdRef = useRef(null);
+  const statusRef = useRef(status);
+  statusRef.current = status;
+
+  const dispatchNotificationResponse = useCallback((response) => {
+    const requestId = response?.notification?.request?.identifier || null;
+    if (requestId && handledNotificationIdRef.current === requestId) return;
+    if (!navigationRef.isReady() || statusRef.current !== 'main') {
+      pendingNotificationResponseRef.current = response;
+      return;
+    }
+    if (requestId) {
+      handledNotificationIdRef.current = requestId;
+    }
+    pendingNotificationResponseRef.current = null;
+    const data = response?.notification?.request?.content?.data;
+
+    if (data?.actionTarget === 'InsightDetail') {
+      navigationRef.navigate('InsightDetail', { ...data.actionParams });
+    } else if (data?.actionTarget === 'Add') {
+      navigationRef.navigate('Main', {
+        screen: 'Add',
+        params: { ...data.actionParams }
+      });
+    } else if (data?.actionTarget === 'Reports') {
+      navigationRef.navigate('Main', {
+        screen: 'Reports',
+        params: { ...data.actionParams }
+      });
+    } else if (data?.actionTarget === 'Profile') {
+      navigationRef.navigate('Main', {
+        screen: 'Profile',
+        params: { ...data.actionParams }
+      });
+    } else if (data?.actionTarget === 'Dashboard') {
+      navigationRef.navigate('Main', {
+        screen: 'Dashboard',
+        params: { ...data.actionParams }
+      });
+    } else {
+      navigationRef.navigate('Notifications');
+    }
+  }, []);
 
   useEffect(() => {
     const check = async () => {
@@ -160,32 +204,26 @@ export default function App() {
 
   useEffect(() => {
     const subscription = Notifications.addNotificationResponseReceivedListener(response => {
-      const data = response.notification.request.content.data;
-      if (!navigationRef.isReady()) return;
-      
-      if (data?.actionTarget === 'InsightDetail') {
-        navigationRef.navigate('InsightDetail', { ...data.actionParams });
-      } else if (data?.actionTarget === 'Add') {
-        navigationRef.navigate('Main', {
-          screen: 'Add',
-          params: { ...data.actionParams }
-        });
-      } else if (data?.actionTarget === 'Profile') {
-        navigationRef.navigate('Main', {
-          screen: 'Profile',
-          params: { ...data.actionParams }
-        });
-      } else if (data?.actionTarget === 'Dashboard') {
-        navigationRef.navigate('Main', {
-          screen: 'Dashboard',
-          params: { ...data.actionParams }
-        });
-      } else {
-        navigationRef.navigate('Notifications');
-      }
+      dispatchNotificationResponse(response);
     });
     return () => subscription.remove();
-  }, []);
+  }, [dispatchNotificationResponse]);
+
+  // Recover cold-start notification tap once main navigation is mounted (R11)
+  useEffect(() => {
+    if (status !== 'main') return;
+    if (pendingNotificationResponseRef.current && navigationRef.isReady()) {
+      dispatchNotificationResponse(pendingNotificationResponseRef.current);
+      return;
+    }
+    Notifications.getLastNotificationResponseAsync()
+      .then((lastResponse) => {
+        if (lastResponse) {
+          dispatchNotificationResponse(lastResponse);
+        }
+      })
+      .catch(() => {});
+  }, [status, dispatchNotificationResponse]);
 
   if (status === 'loading') {
     return (
@@ -217,6 +255,9 @@ export default function App() {
                         routeNameRef.current = current;
                         setActiveRoute(current);
                         trackScreen(current);
+                      }
+                      if (pendingNotificationResponseRef.current && statusRef.current === 'main') {
+                        dispatchNotificationResponse(pendingNotificationResponseRef.current);
                       }
                     }}
                     onStateChange={() => {

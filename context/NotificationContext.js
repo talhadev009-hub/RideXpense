@@ -8,6 +8,7 @@ import { syncSettingsUpsert } from '../services/cloudSync';
 import { getEntriesCached } from '../services/entriesStore';
 import {
   buildSystemNotification,
+  cancelAllScheduledAndResetQueue,
   createDefaultNotificationRuntime,
   finalizeNotificationRuntime,
   generateNotifications,
@@ -95,6 +96,7 @@ export function NotificationProvider({ children }) {
   const scheduleDebounceRef = useRef(null);
   const pendingScheduleEntriesRef = useRef(null);
   const lastAuthProfileKeyRef = useRef(null);
+  const resetEpochRef = useRef(0);
   const firstSeenAtRef = useRef(null);
   const uidRef = useRef(user?.uid || null);
   const osPermissionRef = useRef(osPermission);
@@ -142,6 +144,23 @@ export function NotificationProvider({ children }) {
     persistRuntime(nextRuntime).catch(() => {});
   }, [persistRuntime]);
 
+  const mergeScheduleRuntime = useCallback((syncedRuntime) => {
+    if (!syncedRuntime) return runtimeRef.current;
+    const merged = {
+      ...runtimeRef.current,
+      lastIncomeMsgIdx: syncedRuntime.lastIncomeMsgIdx,
+      lastExpenseMsgIdx: syncedRuntime.lastExpenseMsgIdx,
+      lastInsightMsgIdx: syncedRuntime.lastInsightMsgIdx,
+      cloudBackupPushSent: Boolean(syncedRuntime.cloudBackupPushSent),
+      cloudBackupScheduledFor: syncedRuntime.cloudBackupScheduledFor || null,
+      winbackMsgOffset: syncedRuntime.winbackMsgOffset ?? runtimeRef.current?.winbackMsgOffset ?? 0,
+      pendingScheduleSync: Boolean(syncedRuntime.pendingScheduleSync),
+      lastScheduleSignature: syncedRuntime.lastScheduleSignature ?? null,
+    };
+    commitRuntime(merged);
+    return merged;
+  }, [commitRuntime]);
+
   const scheduleDebouncedPushSync = useCallback((entriesOverride, reason = 'data-change') => {
     pendingScheduleEntriesRef.current = Array.isArray(entriesOverride) ? entriesOverride : null;
 
@@ -149,13 +168,16 @@ export function NotificationProvider({ children }) {
       clearTimeout(scheduleDebounceRef.current);
     }
 
+    const gen = resetEpochRef.current;
     scheduleDebounceRef.current = setTimeout(async () => {
       scheduleDebounceRef.current = null;
+      if (gen !== resetEpochRef.current) return;
       try {
         const latestEntries = Array.isArray(pendingScheduleEntriesRef.current)
           ? pendingScheduleEntriesRef.current
           : await getEntriesCached();
         pendingScheduleEntriesRef.current = null;
+        if (gen !== resetEpochRef.current) return;
 
         const latestCloudOptions = {
           isSignedIn: isSignedInRef.current,
@@ -171,24 +193,29 @@ export function NotificationProvider({ children }) {
           latestCloudOptions,
           {
             reason,
-            onStart: (pendingRt) => {
-              runtimeRef.current = pendingRt;
-              persistRuntime(pendingRt).catch(() => {});
+            onStart: () => {
+              if (gen !== resetEpochRef.current) return;
+              const marked = { ...runtimeRef.current, pendingScheduleSync: true };
+              runtimeRef.current = marked;
+              persistRuntime(marked).catch(() => {});
             },
           },
         );
-        commitRuntime(syncedRuntime);
+        if (gen !== resetEpochRef.current) return;
+        mergeScheduleRuntime(syncedRuntime);
       } catch {}
     }, 350);
-  }, [commitRuntime, persistRuntime]);
+  }, [mergeScheduleRuntime, persistRuntime]);
 
   const refreshNotifications = useCallback(async (entriesOverride, options = {}) => {
     const reason = options.reason || 'manual';
     const now = options.now || new Date();
+    const gen = resetEpochRef.current;
 
     const entries = Array.isArray(entriesOverride)
       ? entriesOverride
       : await getEntriesCached();
+    if (gen !== resetEpochRef.current) return;
 
     // Ensure firstSeenAt exists for the 14-day Cloud Backup reminder clock
     if (!firstSeenAtRef.current) {
@@ -209,11 +236,9 @@ export function NotificationProvider({ children }) {
     };
 
     if (reason === 'data-change') {
-      const pendingRuntime = {
-        ...markRuntimeForDataChange(runtimeRef.current, now),
-        pendingScheduleSync: true,
-      };
-      commitRuntime(pendingRuntime);
+      // Do NOT set pendingScheduleSync=true here so unchanged schedule signatures skip native churn (R14)
+      const nextRuntime = markRuntimeForDataChange(runtimeRef.current, now);
+      commitRuntime(nextRuntime);
       scheduleDebouncedPushSync(entries, reason);
       return;
     }
@@ -224,22 +249,30 @@ export function NotificationProvider({ children }) {
       reason,
     });
     
-    let nextRuntime = includeInsights ? finalizeNotificationRuntime(runtimeRef.current, now, true) : { ...runtimeRef.current };
+    const baseRuntime = includeInsights ? finalizeNotificationRuntime(runtimeRef.current, now, true) : { ...runtimeRef.current };
+    if (includeInsights) {
+      commitRuntime(baseRuntime);
+    }
 
     // Sync external push schedules for upcoming days (signature-gated & serialized)
-    nextRuntime = await syncPushNotificationSchedules(entries, settingsRef.current, nextRuntime, cloudOptions, {
+    const syncedRuntime = await syncPushNotificationSchedules(entries, settingsRef.current, baseRuntime, cloudOptions, {
       reason,
-      onStart: (pendingRt) => {
-        runtimeRef.current = pendingRt;
-        persistRuntime(pendingRt).catch(() => {});
+      onStart: () => {
+        if (gen !== resetEpochRef.current) return;
+        const marked = { ...runtimeRef.current, pendingScheduleSync: true };
+        runtimeRef.current = marked;
+        persistRuntime(marked).catch(() => {});
       },
     });
+    if (gen !== resetEpochRef.current) return;
+
+    const mergedRuntime = mergeScheduleRuntime(syncedRuntime);
 
     setNotifications((current) => {
       const nextNotifications = generateNotifications({
         entries,
         existingNotifications: current,
-        runtime: nextRuntime,
+        runtime: mergedRuntime,
         now,
         settings: settingsRef.current,
         includeInsights,
@@ -250,9 +283,7 @@ export function NotificationProvider({ children }) {
       persistNotifications(nextNotifications).catch(() => {});
       return nextNotifications;
     });
-
-    commitRuntime(nextRuntime);
-  }, [commitRuntime, persistNotifications, persistRuntime, scheduleDebouncedPushSync]);
+  }, [commitRuntime, mergeScheduleRuntime, persistNotifications, persistRuntime, scheduleDebouncedPushSync]);
 
   const updateSettings = useCallback(async (updates) => {
     setSettings((current) => {
@@ -397,6 +428,21 @@ export function NotificationProvider({ children }) {
   }, [persistNotifications]);
 
   const resetNotificationState = useCallback(async () => {
+    resetEpochRef.current += 1;
+    if (idleTimerRef.current) {
+      clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = null;
+    }
+    if (scheduleDebounceRef.current) {
+      clearTimeout(scheduleDebounceRef.current);
+      scheduleDebounceRef.current = null;
+    }
+    pendingScheduleEntriesRef.current = null;
+    lastAuthProfileKeyRef.current = null;
+
+    // Cancel any queued/in-flight schedule passes and clear all OS scheduled reminders (R08)
+    await cancelAllScheduledAndResetQueue();
+
     const nextRuntime = createDefaultNotificationRuntime();
     setSettings(DEFAULT_SETTINGS);
     settingsRef.current = DEFAULT_SETTINGS;
@@ -404,10 +450,6 @@ export function NotificationProvider({ children }) {
     notificationsRef.current = [];
     setRuntime(nextRuntime);
     runtimeRef.current = nextRuntime;
-    if (idleTimerRef.current) {
-      clearTimeout(idleTimerRef.current);
-      idleTimerRef.current = null;
-    }
     firstSeenAtRef.current = null;
     await AsyncStorage.multiRemove([
       NOTIFICATION_STORAGE_KEYS.items,
@@ -442,9 +484,10 @@ export function NotificationProvider({ children }) {
 
       setOsPermission(permissionState);
 
-      const shouldBeEnabled = permissionState === 'granted';
-      if (finalSettings.pushNotificationsEnabled !== shouldBeEnabled && permissionState !== 'undetermined') {
-        finalSettings.pushNotificationsEnabled = shouldBeEnabled;
+      // Only force pushNotificationsEnabled OFF when OS permission is denied.
+      // When OS permission is granted, preserve the user's explicit in-app opt-out toggle (R11).
+      if (permissionState === 'denied' && finalSettings.pushNotificationsEnabled) {
+        finalSettings.pushNotificationsEnabled = false;
         persistSettings(finalSettings).catch(() => {});
         if (isExternalCall) {
           settingsRef.current = finalSettings;
@@ -480,6 +523,7 @@ export function NotificationProvider({ children }) {
     let mounted = true;
 
     const hydrate = async () => {
+      const hydrateGen = resetEpochRef.current;
       try {
         const [storedSettings, storedNotifications, storedRuntime, nextEntries, storedFirstSeen] = await Promise.all([
           AsyncStorage.getItem(NOTIFICATION_STORAGE_KEYS.settings),
@@ -488,7 +532,7 @@ export function NotificationProvider({ children }) {
           getEntriesCached(),
           AsyncStorage.getItem(NOTIFICATION_STORAGE_KEYS.firstSeenAt),
         ]);
-        if (!mounted) return;
+        if (!mounted || hydrateGen !== resetEpochRef.current) return;
 
         let firstSeenAt = storedFirstSeen;
         if (!firstSeenAt) {
@@ -540,6 +584,8 @@ export function NotificationProvider({ children }) {
 
         lastAuthProfileKeyRef.current = `${cloudOptions.isSignedIn ? '1' : '0'}|${cloudOptions.profileName || ''}|${cloudOptions.vehicle || 'car'}`;
 
+        if (!mounted || hydrateGen !== resetEpochRef.current) return;
+
         settingsRef.current = nextSettings;
         notificationsRef.current = generated;
         runtimeRef.current = finalizedRuntime;
@@ -557,16 +603,16 @@ export function NotificationProvider({ children }) {
         // Run push schedule reconciliation off the hydration critical path (signature-gated & serialized)
         syncPushNotificationSchedules(nextEntries, nextSettings, finalizedRuntime, cloudOptions, {
           reason: 'hydrate',
-          onStart: (pendingRt) => {
-            runtimeRef.current = pendingRt;
-            persistRuntime(pendingRt).catch(() => {});
+          onStart: () => {
+            if (!mounted || hydrateGen !== resetEpochRef.current) return;
+            const marked = { ...runtimeRef.current, pendingScheduleSync: true };
+            runtimeRef.current = marked;
+            persistRuntime(marked).catch(() => {});
           },
         })
           .then((syncedRuntime) => {
-            if (!mounted) return;
-            runtimeRef.current = syncedRuntime;
-            setRuntime(syncedRuntime);
-            persistRuntime(syncedRuntime).catch(() => {});
+            if (!mounted || hydrateGen !== resetEpochRef.current) return;
+            mergeScheduleRuntime(syncedRuntime);
           })
           .catch(() => {});
       } catch {

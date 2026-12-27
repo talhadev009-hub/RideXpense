@@ -256,17 +256,25 @@ function generatePdfHtml(report, profile, reportPreferences = {}, profileImage =
     else if (d <= 14) w = 1;
     else if (d <= 21) w = 2;
     else w = 3;
-    if (e.type === 'income') weeklyData[w].inc += e.amount;
-    if (e.type === 'expense') weeklyData[w].exp += e.amount;
+    const amt = Number(e.amount) || 0;
+    if (e.type === 'income') weeklyData[w].inc += amt;
+    if (e.type === 'expense') weeklyData[w].exp += amt;
     weeklyData[w].count++;
   });
 
+  // Rank only populated weeks and only crown a most-profitable week when profit > 0 (N07)
   let mostProfitableWeek = { label: 'None', profit: -Infinity };
   let mostActiveWeek = { label: 'None', count: 0 };
   weeklyData.forEach(w => {
-    const profit = w.inc - w.exp;
-    if (profit > mostProfitableWeek.profit) mostProfitableWeek = { label: w.label, profit };
-    if (w.count > mostActiveWeek.count) mostActiveWeek = { label: w.label, count: w.count };
+    if (w.count > 0) {
+      const profit = w.inc - w.exp;
+      if (profit > 0 && profit > mostProfitableWeek.profit) {
+        mostProfitableWeek = { label: w.label, profit };
+      }
+      if (w.count > mostActiveWeek.count) {
+        mostActiveWeek = { label: w.label, count: w.count };
+      }
+    }
   });
 
 
@@ -1450,8 +1458,8 @@ export default function ExportScreen({ navigation, route }) {
     await new Promise((resolve) => setTimeout(resolve, 800));
 
     const uri = await captureRef(exportSvgRef, {
-      format: 'png',
-      quality: 1,
+      format: 'jpg',
+      quality: 0.95,
       result: 'tmpfile'
     });
 
@@ -1675,7 +1683,7 @@ export default function ExportScreen({ navigation, route }) {
         html,
         base64: false
       });
-      const fileName = `RideXpense-${formatMonthName(month, year)}-${year}-Report.pdf`;
+      const fileName = `RideXpense-${formatMonthName(month, year)}-${year}-Report-${Date.now()}.pdf`;
       const reportDir = new FileSystem.Directory(FileSystem.Paths.document, REPORT_DIR_NAME);
       if (!reportDir.exists) {
         reportDir.create({ intermediates: true, idempotent: true });

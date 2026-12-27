@@ -80,18 +80,42 @@ export default function NotificationPreferencesScreen({ navigation }) {
         {/* OS Permission Status Card */}
         <View style={s.statusCard}>
           <View style={s.statusRow}>
-            <View style={s.statusIconWrap}>
-              <Feather name="smartphone" size={20} color={C.textPrimary} />
+            <View
+              style={[
+                s.statusIconWrap,
+                {
+                  backgroundColor:
+                    osPermission === 'granted'
+                      ? 'rgba(74, 222, 128, 0.14)'
+                      : osPermission === 'undetermined'
+                        ? 'rgba(164, 201, 255, 0.14)'
+                        : 'rgba(255, 180, 171, 0.14)',
+                },
+              ]}
+            >
+              <Feather
+                name={osPermission === 'granted' ? 'bell' : osPermission === 'undetermined' ? 'bell' : 'bell-off'}
+                size={20}
+                color={
+                  osPermission === 'granted'
+                    ? C.success
+                    : osPermission === 'undetermined'
+                      ? C.secondary
+                      : C.error
+                }
+              />
             </View>
             <View style={s.statusTextWrap}>
               <Text style={s.statusTitle}>Push Notifications Status</Text>
               <View style={s.statusBadgeRow}>
-                {osPermission === 'granted' ? (
-                  <Text style={[s.statusBadge, { color: C.success }]}>Enabled ✅</Text>
+                {osPermission === 'granted' && settings.pushNotificationsEnabled ? (
+                  <Text style={[s.statusBadge, { color: C.success }]}>🔔 Active & Enabled</Text>
+                ) : osPermission === 'granted' ? (
+                  <Text style={[s.statusBadge, { color: C.secondary }]}>🔕 Paused in App</Text>
                 ) : osPermission === 'undetermined' ? (
-                  <Text style={[s.statusBadge, { color: C.secondary }]}>Not Setup ⚠️</Text>
+                  <Text style={[s.statusBadge, { color: C.secondary }]}>⏳ Not Set Up</Text>
                 ) : (
-                  <Text style={[s.statusBadge, { color: C.error }]}>Disabled ❌</Text>
+                  <Text style={[s.statusBadge, { color: C.error }]}>🔕 Disabled</Text>
                 )}
               </View>
             </View>

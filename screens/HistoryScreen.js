@@ -11,7 +11,7 @@ import { useAuth } from '../context/AuthContext';
 import { useProfile } from '../context/ProfileContext';
 import { useNotifications } from '../context/NotificationContext';
 import { syncEntryDelete } from '../services/cloudSync';
-import { getEntriesCached, saveEntriesCached } from '../services/entriesStore';
+import { getEntriesCached, mutateEntriesCached } from '../services/entriesStore';
 import { trackEvent } from '../services/analytics';
 import { getMonthlyEntries } from '../utils/analytics';
 import ProfileHeader from '../components/ProfileHeader';
@@ -55,7 +55,7 @@ function mLabel(y, m) {
 }
 
 function sumT(arr, t) {
-  return arr.filter(e=>e.type===t).reduce((s,e)=>s+e.amount, 0);
+  return arr.filter(e=>e.type===t).reduce((s,e)=>s+(Number(e.amount)||0), 0);
 }
 
 function smartDate(dateStr, entryId) {
@@ -283,16 +283,21 @@ export default function HistoryScreen({ navigation }) {
   const confirmDelete = async () => {
     if (pendingDeleteId === null) return;
     const deletedId = pendingDeleteId;
-    const updated = entries.filter(e => String(e.id) !== String(deletedId));
-    await saveEntriesCached(updated);
-    if (uid) {
-      syncEntryDelete(uid, deletedId).catch(() => {});
+    try {
+      const updated = await mutateEntriesCached((latest) =>
+        latest.filter((e) => String(e.id) !== String(deletedId))
+      );
+      if (uid) {
+        syncEntryDelete(uid, deletedId).catch(() => {});
+      }
+      trackEvent('entry_deleted');
+      setEntries(updated);
+      closeDeleteModal();
+      showToast('Entry deleted successfully!');
+      refreshNotifications(updated, { reason: 'data-change' }).catch(() => {});
+    } catch (e) {
+      console.error('Delete error:', e);
     }
-    trackEvent('entry_deleted');
-    setEntries(updated);
-    closeDeleteModal();
-    showToast('Entry deleted successfully!');
-    refreshNotifications(updated, { reason: 'data-change' }).catch(() => {});
   };
 
   const { sorted, inc, exp } = useMemo(() => {

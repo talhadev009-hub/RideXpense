@@ -14,7 +14,7 @@ import { useAuth } from '../context/AuthContext';
 import { useTutorial } from '../context/TutorialContext';
 import { useNotifications } from '../context/NotificationContext';
 import { syncEntryUpsert } from '../services/cloudSync';
-import { getEntriesCached, saveEntriesCached } from '../services/entriesStore';
+import { mutateEntriesCached } from '../services/entriesStore';
 import { trackEvent, getAmountBucket } from '../services/analytics';
 import { useFocusEffect } from '@react-navigation/native';
 
@@ -79,16 +79,22 @@ export default function AddEntryScreen({ navigation, route }) {
   const [editingId, setEditingId]   = useState(null);
   const [editingVehicle, setEditingVehicle] = useState(null);
   const [amount, setAmount]         = useState('');
-  const [amountError, setAmountError] = useState(false);
+  const [amountError, setAmountError] = useState('');
+  const [isSaving, setIsSaving]       = useState(false);
   const [cat, setCat]               = useState('Fuel');
-  const pad = (n) => n.toString().padStart(2, '0');
-  const nowStr = `${new Date().getFullYear()}-${pad(new Date().getMonth() + 1)}-${pad(new Date().getDate())}`;
-  const [date, setDate]             = useState(nowStr);
+  const getTodayStr = useCallback(() => {
+    const d = new Date();
+    const pad2 = (n) => n.toString().padStart(2, '0');
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  }, []);
+  const nowStr = getTodayStr();
+  const [date, setDate]             = useState(getTodayStr);
   const [showPicker, setShowPicker] = useState(false);
   const [note, setNote]             = useState('');
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const toastOpacity = useRef(new Animated.Value(0)).current;
   const navTimeout   = useRef(null);
+  const isSavingRef  = useRef(false);
   const temporaryDateRef = useRef(false);
   const appliedExportMonthTokenRef = useRef(null);
   
@@ -126,10 +132,14 @@ export default function AddEntryScreen({ navigation, route }) {
 
   useFocusEffect(
     useCallback(() => {
+      if (!editingId && !temporaryDateRef.current) {
+        const freshToday = getTodayStr();
+        setDate((prev) => (prev === freshToday ? prev : freshToday));
+      }
       return () => {
         setShowSuccess(false);
       };
-    }, [])
+    }, [editingId, getTodayStr])
   );
 
   // Track real keyboard height dynamically
@@ -173,7 +183,7 @@ export default function AddEntryScreen({ navigation, route }) {
     setEditingVehicle(editEntry.vehicle === 'car' || editEntry.vehicle === 'bike' ? editEntry.vehicle : null);
     setType(editEntry.type === 'income' ? 'income' : 'expense');
     setAmount(String(editEntry.amount ?? ''));
-    setAmountError(false);
+    setAmountError('');
     setCat(editEntry.category || (editEntry.type === 'income' ? CATS_INC[0].label : 'Fuel'));
     setDate(editEntry.date || nowStr);
     setNote(editEntry.note || '');
@@ -277,11 +287,25 @@ export default function AddEntryScreen({ navigation, route }) {
 
 
   const save = async () => {
-    const amt = parseFloat(amount);
-if (!amt || amt <= 0) { setAmountError(true); return; }
+    if (isSavingRef.current) return;
+    const trimmedAmount = String(amount || '').trim();
+    if (!trimmedAmount || !/^\d+(\.\d{1,2})?$/.test(trimmedAmount)) {
+      setAmountError('Please enter a valid amount');
+      return;
+    }
+    const amt = Number(trimmedAmount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setAmountError('Please enter an amount greater than 0');
+      return;
+    }
+    if (amt > 100000000) {
+      setAmountError('Amount cannot exceed Rs 100,000,000');
+      return;
+    }
+    const cleanNote = String(note || '').slice(0, 200);
+    isSavingRef.current = true;
+    setIsSaving(true);
     try {
-      const entries = await getEntriesCached();
-
       if (editingId) {
         // Preserve the permanent unique ID and vehicle tag during edits
         const updatedEntry = {
@@ -290,14 +314,13 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
           amount:    amt,
           category:  cat,
           date:      date,
-          note,
+          note:      cleanNote,
           updatedAt: new Date().toISOString(),
           ...(editingVehicle ? { vehicle: editingVehicle } : { vehicle }),
         };
-        const nextEntries = entries.map((item) =>
-          String(item.id) === String(editingId) ? updatedEntry : item
+        const nextEntries = await mutateEntriesCached((entries) =>
+          entries.map((item) => (String(item.id) === String(editingId) ? updatedEntry : item))
         );
-        await saveEntriesCached(nextEntries);
         if (uid) {
           syncEntryUpsert(uid, updatedEntry).catch(() => {});
         }
@@ -323,12 +346,11 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
         amount:    amt,
         category:  cat,
         date:      date,
-        note,
+        note:      cleanNote,
         vehicle,
         updatedAt: new Date().toISOString(),
       };
-      const nextEntries = [...entries, newEntry];
-      await saveEntriesCached(nextEntries);
+      const nextEntries = await mutateEntriesCached((entries) => [...entries, newEntry]);
       if (uid) {
         syncEntryUpsert(uid, newEntry).catch(() => {});
       }
@@ -359,6 +381,9 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
       }
     } catch (e) {
       console.error('Save error:', e);
+    } finally {
+      isSavingRef.current = false;
+      setIsSaving(false);
     }
   };
 
@@ -437,15 +462,15 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
                     ref={amountInputRef}
                     style={s.amountInput}
                     value={amount}
-                    onChangeText={v => { setAmount(v); setAmountError(false); }}
+                    onChangeText={v => { setAmount(v); setAmountError(''); }}
                     keyboardType="numeric"
                     placeholder="0"
                     placeholderTextColor="#464554"
                   />
                 </View>
                 <View style={[s.amountLine, amount && { backgroundColor: C.primary }]} />
-                {amountError && (
-                  <Text style={s.errorTxt}>Please enter an amount</Text>
+                {Boolean(amountError) && (
+                  <Text style={s.errorTxt}>{amountError}</Text>
                 )}
               </Pressable>
             </View>
@@ -499,7 +524,7 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
               placeholder="Add a note... (optional)"
               placeholderTextColor="#555e6e"
               multiline
-
+              maxLength={200}
             />
           </View>
         </ScrollView>
@@ -547,11 +572,12 @@ if (!amt || amt <= 0) { setAmountError(true); return; }
         {!showSuccess && (
           <View style={s.saveWrap}>
             <TouchableOpacity
-              style={s.saveBtn}
+              style={[s.saveBtn, isSaving && { opacity: 0.65 }]}
+              disabled={isSaving}
               onPress={() => { Keyboard.dismiss(); save(); }}
             >
               <Feather name="check" size={20} color="#0d0096" />
-              <Text style={s.saveTxt}>{editingId ? 'Update Entry' : 'Save Entry'}</Text>
+              <Text style={s.saveTxt}>{isSaving ? 'Saving...' : (editingId ? 'Update Entry' : 'Save Entry')}</Text>
             </TouchableOpacity>
           </View>
         )}

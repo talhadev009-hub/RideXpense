@@ -7,7 +7,7 @@ import {
   syncProfileUpsert,
   syncSettingsUpsert,
 } from '../services/cloudSync';
-import { getEntriesCached, saveEntriesCached } from '../services/entriesStore';
+import { mutateEntriesCached } from '../services/entriesStore';
 import { syncAnalyticsProfileProperties } from '../services/analytics';
 import { makeAvatarUri, isPresetAvatar, normalizeAvatarUri } from '../components/Avatar';
 import { perfMark, perfMeasure } from '../utils/perfDiagnostics';
@@ -226,32 +226,38 @@ export function ProfileProvider({ children }) {
     if (nextVehicle !== prevVehicle) {
       // Attribute any previously untagged entries to the vehicle used before switching
       const newlyTaggedForCloud = [];
+      let taggingSucceeded = false;
       try {
-        const parsed = await getEntriesCached();
-        if (parsed.length > 0) {
+        await mutateEntriesCached((parsed) => {
+          if (!parsed.length) return null;
           let mutated = false;
           const nowIso = new Date().toISOString();
+          const candidates = [];
           const tagged = parsed.map((item) => {
             if (item && !item.vehicle) {
               mutated = true;
               const withVehicle = { ...item, vehicle: prevVehicle, updatedAt: nowIso };
-              newlyTaggedForCloud.push(withVehicle);
+              candidates.push(withVehicle);
               return withVehicle;
             }
             return item;
           });
           if (mutated) {
-            await saveEntriesCached(tagged);
+            newlyTaggedForCloud.length = 0;
+            newlyTaggedForCloud.push(...candidates);
           }
-        }
+          return mutated ? tagged : null;
+        });
+        taggingSucceeded = true;
       } catch {
-        // Non-fatal
+        // Local persistence failed — do NOT upload uncommitted tags to cloud (N04)
+        newlyTaggedForCloud.length = 0;
       }
       setHasChangedVehicle(true);
       await AsyncStorage.setItem('rt_vehicle_changed', 'true');
 
       const activeUid = uidRef.current;
-      if (activeUid && newlyTaggedForCloud.length > 0) {
+      if (taggingSucceeded && activeUid && newlyTaggedForCloud.length > 0) {
         syncEntriesBatchUpsert(activeUid, newlyTaggedForCloud).catch(() => {});
       }
     }

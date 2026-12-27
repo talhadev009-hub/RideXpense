@@ -102,8 +102,8 @@ function buildInsights(monthlyStats) {
   const prevMonth = monthlyStats.length > 1 ? monthlyStats[monthlyStats.length - 2] : null;
 
   if (lastMonth && prevMonth) {
-    if (lastMonth.expense > prevMonth.expense * 1.1) {
-      const pct = Math.round(((lastMonth.expense - prevMonth.expense) / (prevMonth.expense || 1)) * 100);
+    if (prevMonth.expense > 0 && lastMonth.expense > prevMonth.expense * 1.1) {
+      const pct = Math.round(((lastMonth.expense - prevMonth.expense) / prevMonth.expense) * 100);
       list.push({
         subtype: 'expense-warning',
         icon: 'alert-triangle',
@@ -111,6 +111,16 @@ function buildInsights(monthlyStats) {
         iconBg: '#fb923c18',
         text: `Expenses increased by ${pct}% compared to last month`,
         tag: 'WARNING',
+        tagColor: '#fb923c',
+      });
+    } else if (prevMonth.expense === 0 && lastMonth.expense > 0) {
+      list.push({
+        subtype: 'expense-warning',
+        icon: 'alert-triangle',
+        iconColor: '#fb923c',
+        iconBg: '#fb923c18',
+        text: 'Expenses recorded this month (none recorded last month)',
+        tag: 'INFO',
         tagColor: '#fb923c',
       });
     }
@@ -139,14 +149,24 @@ function buildInsights(monthlyStats) {
       });
     }
 
-    if (lastMonth.income > prevMonth.income * 1.1) {
-      const pct = Math.round(((lastMonth.income - prevMonth.income) / (prevMonth.income || 1)) * 100);
+    if (prevMonth.income > 0 && lastMonth.income > prevMonth.income * 1.1) {
+      const pct = Math.round(((lastMonth.income - prevMonth.income) / prevMonth.income) * 100);
       list.push({
         subtype: 'income-positive',
         icon: 'trending-up',
         iconColor: '#4ade80',
         iconBg: '#4ade8018',
         text: `Income grew by ${pct}% compared to last month`,
+        tag: 'POSITIVE',
+        tagColor: '#4ade80',
+      });
+    } else if (prevMonth.income === 0 && lastMonth.income > 0) {
+      list.push({
+        subtype: 'income-positive',
+        icon: 'trending-up',
+        iconColor: '#4ade80',
+        iconBg: '#4ade8018',
+        text: 'Income recorded this month (none recorded last month)',
         tag: 'POSITIVE',
         tagColor: '#4ade80',
       });

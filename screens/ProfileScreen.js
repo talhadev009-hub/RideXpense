@@ -1,5 +1,5 @@
-import React, { useState, useContext, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Modal, Pressable, TextInput, Alert, ActivityIndicator, ScrollView, DeviceEventEmitter, BackHandler, InteractionManager } from 'react-native';
+import React, { useState, useContext, useEffect, useCallback, useRef } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Modal, Pressable, TextInput, Alert, ActivityIndicator, ScrollView, DeviceEventEmitter, BackHandler, InteractionManager, Animated } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Feather, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -13,6 +13,8 @@ import CloudAuthModal from '../components/CloudAuthModal';
 import ResetDataModal from '../components/ResetDataModal';
 import { seedDummyData, clearDummyData } from '../services/devSeedData';
 import { invalidateEntriesCache } from '../services/entriesStore';
+import { invalidateCloudSession } from '../services/cloudSync';
+import * as FileSystem from 'expo-file-system';
 
 const C = {
   bg: '#111319',
@@ -35,8 +37,12 @@ export default function ProfileScreen({ navigation, route }) {
     syncStatus,
     lastSyncedAt,
     syncError,
+    isOnline,
     backupMode,
+    backupFrequency,
     updateBackupMode,
+    updateBackupFrequency,
+    checkOnlineNow,
     showCloudDialog,
     signInWithGoogle,
     signInWithEmail,
@@ -48,6 +54,8 @@ export default function ProfileScreen({ navigation, route }) {
   const { resetNotificationState, refreshNotifications } = useNotifications();
   const { setMonth, setYear } = useContext(MonthContext);
   const [showEditProfile, setShowEditProfile] = useState(false);
+  const [showBackupOptions, setShowBackupOptions] = useState(false);
+  const freqFadeAnim = useRef(new Animated.Value(backupMode === 'auto' ? 1 : 0)).current;
   const [showNameModal, setShowNameModal] = useState(false);
   const [showAvatarModal, setShowAvatarModal] = useState(false);
   const [showGenderModal, setShowGenderModal] = useState(false);
@@ -88,20 +96,41 @@ export default function ProfileScreen({ navigation, route }) {
       setCloudDeclined(false);
       AsyncStorage.removeItem('rt_cloud_backup_declined').catch(() => {});
     }
-  }, [user, cloudDeclined]);
+    if (!user && showBackupOptions) {
+      setShowBackupOptions(false);
+    }
+  }, [user, cloudDeclined, showBackupOptions]);
 
   useEffect(() => {
-    if (!showEditProfile) return undefined;
+    if (backupMode === 'auto') {
+      freqFadeAnim.setValue(0);
+      Animated.timing(freqFadeAnim, {
+        toValue: 1,
+        duration: 240,
+        useNativeDriver: true,
+      }).start();
+    } else {
+      freqFadeAnim.setValue(0);
+    }
+  }, [backupMode, showBackupOptions, freqFadeAnim]);
+
+  useEffect(() => {
+    if (!showEditProfile && !showBackupOptions) return undefined;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (showBackupOptions) {
+        setShowBackupOptions(false);
+        return true;
+      }
       setShowEditProfile(false);
       return true;
     });
     return () => sub.remove();
-  }, [showEditProfile]);
+  }, [showEditProfile, showBackupOptions]);
 
   useEffect(() => {
     const blurUnsub = navigation.addListener('blur', () => {
       setShowEditProfile(false);
+      setShowBackupOptions(false);
     });
     return blurUnsub;
   }, [navigation]);
@@ -186,7 +215,23 @@ export default function ProfileScreen({ navigation, route }) {
     }
   };
 
+  const getFrequencyLabel = (freq) => {
+    if (freq === 'weekly') return 'Weekly';
+    if (freq === 'monthly') return 'Monthly';
+    return 'Daily';
+  };
+
   const handleManualSync = async () => {
+    if (!isOnline) {
+      showCloudDialog({
+        tone: 'info',
+        icon: 'wifi-off',
+        title: 'No Internet Connection',
+        message: 'Backup is unavailable while offline. Your data will be synced once the internet comes back.',
+        confirmLabel: 'OK',
+      });
+      return;
+    }
     const res = await syncNow();
     if (res?.synced) {
       const parts = [];
@@ -210,20 +255,37 @@ export default function ProfileScreen({ navigation, route }) {
           ...(res.totalEntriesCount !== undefined
             ? [{ label: 'Total Saved Rides', value: `${res.totalEntriesCount} rides` }]
             : []),
-          { label: 'Backup Mode', value: backupMode === 'manual' ? 'Manual (Button)' : 'Automatic' },
+          {
+            label: 'Backup Mode',
+            value: backupMode === 'manual' ? 'Manual' : `Automatic (${getFrequencyLabel(backupFrequency)})`,
+          },
         ],
         confirmLabel: 'Done',
+      });
+    } else if (!res || res.handled) {
+      return;
+    } else if (res.offline) {
+      showCloudDialog({
+        tone: 'info',
+        icon: 'wifi-off',
+        title: 'No Internet Connection',
+        message: 'Your data will be synced after the internet comes back.',
+        confirmLabel: 'OK',
       });
     } else {
       showCloudDialog({
         tone: 'error',
         icon: 'alert-circle',
         title: 'Backup Failed',
-        message: syncError || 'Could not reach the cloud right now. Your rides remain safely stored on this phone.',
+        message: res?.error || syncError || 'Could not reach the cloud right now. Your rides remain safely stored on this phone.',
         confirmLabel: 'OK',
       });
     }
   };
+
+  const handleSyncBeforeReset = useCallback(async () => {
+    return syncNow();
+  }, [syncNow]);
 
   const handleSignOut = () => {
     showCloudDialog({
@@ -251,14 +313,36 @@ export default function ProfileScreen({ navigation, route }) {
 
   const handleReset = useCallback(async () => {
     try {
-      // 0. Sign out of cloud backup if signed in
+      // 0. Invalidate any active cloud session & sign out if signed in (abort reset if Firebase sign-out fails - N05)
+      invalidateCloudSession();
       if (user) {
         await signOut();
       }
 
-      // 1. Clear all AsyncStorage & invalidate in-memory entries cache
+      // 0b. Remove app-private generated PDF & cached image report directories (never touches external shared copies - A13)
+      try {
+        const reportDir = new FileSystem.Directory(FileSystem.Paths.document, 'RideXpenseReports');
+        if (reportDir.exists) {
+          reportDir.delete();
+        }
+      } catch {}
+      try {
+        if (FileSystem.Paths?.cache) {
+          const cacheDir = new FileSystem.Directory(FileSystem.Paths.cache);
+          const children = typeof cacheDir.list === 'function' ? cacheDir.list() : [];
+          for (const item of children) {
+            if (item && typeof item.name === 'string' && item.name.startsWith('report_')) {
+              try {
+                item.delete();
+              } catch {}
+            }
+          }
+        }
+      } catch {}
+
+      // 1. Fence & drain queued entry writes BEFORE clearing AsyncStorage (A5), then reset notifications
+      await invalidateEntriesCache();
       await AsyncStorage.clear();
-      invalidateEntriesCache();
       await resetNotificationState();
 
       // 2. Reset profile context in memory without re-writing cleared storage or cloud settings
@@ -277,8 +361,16 @@ export default function ProfileScreen({ navigation, route }) {
       }, 300);
     } catch (e) {
       console.error('Reset failed:', e);
+      setShowResetModal(false);
+      showCloudDialog({
+        tone: 'error',
+        icon: 'alert-circle',
+        title: 'Reset Cancelled',
+        message: e?.message || 'Could not complete reset cleanly (sign-out failed). Your local data was kept safe — please try again.',
+        confirmLabel: 'OK',
+      });
     }
-  }, [user, signOut, resetNotificationState, resetProfileState, setMonth, setYear]);
+  }, [user, signOut, resetNotificationState, resetProfileState, setMonth, setYear, showCloudDialog]);
 
   const handleSeedDummyData = useCallback(async (multiVehicle = false) => {
     try {
@@ -455,6 +547,203 @@ export default function ProfileScreen({ navigation, route }) {
             </View>
           </ScrollView>
         </>
+      ) : showBackupOptions && user ? (
+        <>
+          <View style={[s.header, { flexDirection: 'row', alignItems: 'center', gap: 12 }]}>
+            <TouchableOpacity
+              onPress={() => setShowBackupOptions(false)}
+              activeOpacity={0.7}
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: 19,
+                backgroundColor: C.surface,
+                alignItems: 'center',
+                justifyContent: 'center',
+                borderWidth: 1,
+                borderColor: C.surfaceHigh,
+              }}
+            >
+              <Feather name="arrow-left" size={20} color={C.textPrimary} />
+            </TouchableOpacity>
+            <Text style={s.headerTitle}>Backup Options</Text>
+          </View>
+
+          <ScrollView style={s.content} contentContainerStyle={{ paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
+            {/* Account & Last Backup Summary */}
+            <View style={s.sectionCard}>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <View
+                  style={[
+                    s.actionIconWrap,
+                    { backgroundColor: isOnline ? 'rgba(77, 224, 130, 0.12)' : 'rgba(255, 180, 171, 0.12)' },
+                  ]}
+                >
+                  <Feather name={isOnline ? 'cloud' : 'wifi-off'} size={18} color={isOnline ? C.tertiary : C.error} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.actionText} numberOfLines={1} ellipsizeMode="tail">
+                    {user.email || 'Signed In'}
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      color: !isOnline || syncStatus === 'error' ? C.error : C.textDim,
+                      marginTop: 2,
+                    }}
+                  >
+                    {!isOnline
+                      ? 'Offline — your data will be synced after the internet comes back'
+                      : syncStatus === 'syncing'
+                        ? 'Backing up rides...'
+                        : syncStatus === 'error'
+                          ? (syncError || 'Backup paused (offline)')
+                          : formatSyncTime(lastSyncedAt)}
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            {!isOnline ? (
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 10,
+                  backgroundColor: 'rgba(255, 180, 171, 0.10)',
+                  borderWidth: 1,
+                  borderColor: 'rgba(255, 180, 171, 0.28)',
+                  borderRadius: 14,
+                  padding: 12,
+                  marginTop: 14,
+                }}
+              >
+                <Feather name="wifi-off" size={16} color={C.error} />
+                <Text style={{ flex: 1, fontSize: 12, color: C.error, lineHeight: 17 }}>
+                  No internet connection. Your data will be synced after the internet comes back. You can still change backup frequency below.
+                </Text>
+              </View>
+            ) : null}
+
+            {/* Backup Mode Card (Automatic vs Manual — disabled when offline) */}
+            <Text style={s.sectionLabel}>BACKUP MODE</Text>
+            <View style={[s.sectionCard, !isOnline && { opacity: 0.55 }]}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+                <Text style={s.backupModeLabel}>SELECT MODE</Text>
+                <Text style={{ fontSize: 11, color: isOnline ? C.tertiary : C.textDim, fontWeight: '700' }}>
+                  {backupMode === 'manual' ? 'Manual' : 'Automatic'}
+                </Text>
+              </View>
+              <View style={[s.backupModeRow, { backgroundColor: C.bg }]}>
+                {[
+                  { key: 'auto', label: 'Automatic', icon: 'zap' },
+                  { key: 'manual', label: 'Manual', icon: 'upload-cloud' },
+                ].map((opt) => {
+                  const active = backupMode === opt.key;
+                  return (
+                    <TouchableOpacity
+                      key={opt.key}
+                      style={[s.backupModePill, active && s.backupModePillActive]}
+                      activeOpacity={0.82}
+                      disabled={!isOnline}
+                      onPress={() => updateBackupMode(opt.key)}
+                    >
+                      <Feather name={opt.icon} size={13} color={active ? '#0d0096' : C.textMuted} />
+                      <Text style={[s.backupModeTxt, active && s.backupModeTxtActive]}>
+                        {opt.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+              <Text style={s.backupModeHint}>
+                {!isOnline
+                  ? 'Connect to the internet to switch between Automatic and Manual backup.'
+                  : backupMode === 'manual'
+                    ? 'New rides stay saved on your phone until you tap Back Up Now.'
+                    : 'Automatically backs up your rides on schedule when online (recommended).'}
+              </Text>
+            </View>
+
+            {/* Backup Frequency Card — ONLY shown with fade effect when mode === 'auto' (stays changeable offline!) */}
+            {backupMode === 'auto' ? (
+              <Animated.View style={{ opacity: freqFadeAnim }}>
+                <Text style={s.sectionLabel}>BACKUP FREQUENCY</Text>
+                <View style={s.sectionCard}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+                    <Text style={s.backupModeLabel}>SCHEDULE</Text>
+                    <Text style={{ fontSize: 11, color: C.primary, fontWeight: '700' }}>
+                      {getFrequencyLabel(backupFrequency)}
+                    </Text>
+                  </View>
+                  <View style={[s.backupModeRow, { backgroundColor: C.bg }]}>
+                    {[
+                      { key: 'daily', label: 'Daily' },
+                      { key: 'weekly', label: 'Weekly' },
+                      { key: 'monthly', label: 'Monthly' },
+                    ].map((opt) => {
+                      const active = backupFrequency === opt.key;
+                      return (
+                        <TouchableOpacity
+                          key={opt.key}
+                          style={[s.backupModePill, active && s.backupModePillActive]}
+                          activeOpacity={0.82}
+                          onPress={() => updateBackupFrequency(opt.key)}
+                        >
+                          <Text style={[s.backupModeTxt, active && s.backupModeTxtActive]}>
+                            {opt.label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                  <Text style={s.backupModeHint}>
+                    {backupFrequency === 'weekly'
+                      ? 'Backs up your rides automatically once every 7 days.'
+                      : backupFrequency === 'monthly'
+                        ? 'Backs up your rides automatically once every 30 days.'
+                        : 'Backs up automatically every night before midnight (or once internet returns).'}
+                  </Text>
+                </View>
+              </Animated.View>
+            ) : null}
+
+            {/* Back Up Now Action Button — disabled when offline */}
+            <TouchableOpacity
+              style={[
+                s.modalBtn,
+                {
+                  backgroundColor: isOnline ? C.primary : '#282a30',
+                  flexDirection: 'row',
+                  justifyContent: 'center',
+                  gap: 8,
+                  marginTop: 22,
+                  opacity: !isOnline || syncStatus === 'syncing' ? 0.55 : 1,
+                },
+              ]}
+              activeOpacity={0.85}
+              onPress={handleManualSync}
+              disabled={!isOnline || syncStatus === 'syncing'}
+            >
+              {syncStatus === 'syncing' && isOnline ? (
+                <ActivityIndicator size="small" color="#0d0096" />
+              ) : (
+                <Feather
+                  name={isOnline ? 'upload-cloud' : 'wifi-off'}
+                  size={16}
+                  color={isOnline ? '#0d0096' : C.textMuted}
+                />
+              )}
+              <Text style={{ color: isOnline ? '#0d0096' : C.textMuted, fontWeight: '700', fontSize: 15 }}>
+                {!isOnline
+                  ? 'Offline — Will Sync When Online'
+                  : syncStatus === 'syncing'
+                    ? 'Backing Up...'
+                    : 'Back Up Now'}
+              </Text>
+            </TouchableOpacity>
+          </ScrollView>
+        </>
       ) : (
         <>
           <View style={s.header}>
@@ -503,74 +792,60 @@ export default function ProfileScreen({ navigation, route }) {
         <View style={s.sectionCard}>
           {user ? (
             <>
-              <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 12 }}>
-                <View style={[s.actionIconWrap, { backgroundColor: 'rgba(77, 224, 130, 0.12)' }]}>
-                  <Feather name="cloud" size={18} color={C.tertiary} />
+              <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+                <View
+                  style={[
+                    s.actionIconWrap,
+                    { backgroundColor: isOnline ? 'rgba(77, 224, 130, 0.12)' : 'rgba(255, 180, 171, 0.12)' },
+                  ]}
+                >
+                  <Feather name={isOnline ? 'cloud' : 'wifi-off'} size={18} color={isOnline ? C.tertiary : C.error} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={s.actionText} numberOfLines={1} ellipsizeMode="tail">
                     {user.email || 'Signed In'}
                   </Text>
-                  <Text style={{ fontSize: 12, color: syncStatus === 'error' ? C.error : C.textDim, marginTop: 2 }}>
-                    {syncStatus === 'syncing'
-                      ? 'Backing up rides...'
-                      : syncStatus === 'error'
-                        ? (syncError || 'Backup paused (offline)')
-                        : formatSyncTime(lastSyncedAt)}
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      color: !isOnline || syncStatus === 'error' ? C.error : C.textDim,
+                      marginTop: 2,
+                    }}
+                  >
+                    {!isOnline
+                      ? 'Offline — data will sync after internet comes back'
+                      : syncStatus === 'syncing'
+                        ? 'Backing up rides...'
+                        : syncStatus === 'error'
+                          ? (syncError || 'Backup paused (offline)')
+                          : formatSyncTime(lastSyncedAt)}
                   </Text>
                 </View>
-              </View>
-
-              {/* Backup Mode Selector (Automatic vs Manual) */}
-              <View style={s.backupModeBox}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                  <Text style={s.backupModeLabel}>BACKUP MODE</Text>
-                  <Text style={{ fontSize: 11, color: C.tertiary, fontWeight: '700' }}>
-                    {backupMode === 'manual' ? 'Button Push' : 'Real-Time'}
-                  </Text>
-                </View>
-                <View style={s.backupModeRow}>
-                  {[
-                    { key: 'auto', label: 'Automatic', icon: 'zap' },
-                    { key: 'manual', label: 'Manual', icon: 'upload-cloud' },
-                  ].map((opt) => {
-                    const active = backupMode === opt.key;
-                    return (
-                      <TouchableOpacity
-                        key={opt.key}
-                        style={[s.backupModePill, active && s.backupModePillActive]}
-                        activeOpacity={0.82}
-                        onPress={() => updateBackupMode(opt.key)}
-                      >
-                        <Feather name={opt.icon} size={13} color={active ? '#0d0096' : C.textMuted} />
-                        <Text style={[s.backupModeTxt, active && s.backupModeTxtActive]}>
-                          {opt.label}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-                <Text style={s.backupModeHint}>
-                  {backupMode === 'manual'
-                    ? 'New rides save on your phone until you tap Back Up Now.'
-                    : 'Every new or edited ride backs up automatically when online.'}
-                </Text>
               </View>
 
               <TouchableOpacity
                 style={s.actionRow}
                 activeOpacity={0.7}
-                onPress={handleManualSync}
-                disabled={syncStatus === 'syncing'}
+                onPress={() => {
+                  checkOnlineNow().catch(() => {});
+                  setShowBackupOptions(true);
+                }}
               >
                 <View style={[s.actionIconWrap, { backgroundColor: 'rgba(164, 201, 255, 0.12)' }]}>
-                  {syncStatus === 'syncing' ? (
+                  {syncStatus === 'syncing' && isOnline ? (
                     <ActivityIndicator size="small" color={C.secondary} />
                   ) : (
-                    <Feather name="upload-cloud" size={17} color={C.secondary} />
+                    <Feather name="sliders" size={17} color={C.secondary} />
                   )}
                 </View>
-                <Text style={s.actionText}>Back Up Now</Text>
+                <View style={{ flex: 1, paddingRight: 8 }}>
+                  <Text style={s.actionText}>Backup Options</Text>
+                  <Text style={{ fontSize: 12, color: C.textDim, marginTop: 2 }}>
+                    {backupMode === 'manual'
+                      ? 'Manual'
+                      : `Automatic • ${getFrequencyLabel(backupFrequency)} (recommended)`}
+                  </Text>
+                </View>
                 <Feather name="chevron-right" size={18} color={C.textDim} style={{ marginLeft: 'auto' }} />
               </TouchableOpacity>
 
@@ -637,20 +912,18 @@ export default function ProfileScreen({ navigation, route }) {
             style={s.actionRow}
             activeOpacity={0.7}
             onPress={() => {
-              Alert.alert(
-                'App Tutorial',
-                'Would you like to play the RideXpense app tutorial again?',
-                [
-                  { text: 'Cancel', style: 'cancel' },
-                  {
-                    text: 'Play Again',
-                    onPress: () => {
-                      navigation.navigate('Dashboard');
-                      setTimeout(() => DeviceEventEmitter.emit('OPEN_APP_TUTORIAL'), 250);
-                    },
-                  },
-                ]
-              );
+              showCloudDialog({
+                tone: 'info',
+                icon: 'book-open',
+                title: 'App Tutorial',
+                message: 'Would you like to replay the RideXpense walkthrough tutorial?',
+                cancelLabel: 'Cancel',
+                confirmLabel: 'Play Again',
+                onConfirm: () => {
+                  navigation.navigate('Dashboard');
+                  setTimeout(() => DeviceEventEmitter.emit('OPEN_APP_TUTORIAL'), 350);
+                },
+              });
             }}
           >
             <View style={[s.actionIconWrap, { backgroundColor: 'rgba(164, 201, 255, 0.12)' }]}>
@@ -667,7 +940,10 @@ export default function ProfileScreen({ navigation, route }) {
           <TouchableOpacity 
             style={s.actionRowNoBorder} 
             activeOpacity={0.7} 
-            onPress={() => setShowResetModal(true)}
+            onPress={() => {
+              checkOnlineNow().catch(() => {});
+              setShowResetModal(true);
+            }}
           >
             <View style={[s.actionIconWrap, { backgroundColor: `${C.error}15` }]}>
               <Feather name="alert-triangle" size={18} color={C.error} />
@@ -926,6 +1202,8 @@ export default function ProfileScreen({ navigation, route }) {
         onClose={closeResetModal}
         user={user}
         vehicle={profile?.vehicle}
+        isOnline={isOnline}
+        onSyncBeforeReset={handleSyncBeforeReset}
         onReset={handleReset}
         onSeedDummyData={handleSeedDummyData}
         onClearDummyData={handleClearDummyData}

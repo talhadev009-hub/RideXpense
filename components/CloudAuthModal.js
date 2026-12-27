@@ -243,8 +243,9 @@ const CloudAuthModal = React.memo(function CloudAuthModal({
                 keyboardType="email-address"
                 autoCapitalize="none"
                 autoCorrect={false}
+                spellCheck={false}
                 autoComplete="email"
-                textContentType="emailAddress"
+                textContentType={authMode === 'signin' ? 'username' : 'emailAddress'}
                 importantForAutofill="yes"
                 editable={!authSubmitting}
               />
@@ -257,9 +258,11 @@ const CloudAuthModal = React.memo(function CloudAuthModal({
                   placeholder="Password (min 6 characters)"
                   placeholderTextColor={C.textDim}
                   secureTextEntry={!showAuthPassword}
+                  keyboardType={showAuthPassword && Platform.OS === 'android' ? 'visible-password' : 'default'}
                   autoCapitalize="none"
                   autoCorrect={false}
-                  autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'}
+                  spellCheck={false}
+                  autoComplete={authMode === 'signup' ? 'password-new' : 'password'}
                   textContentType={authMode === 'signup' ? 'newPassword' : 'password'}
                   importantForAutofill="yes"
                   editable={!authSubmitting}
@@ -284,9 +287,11 @@ const CloudAuthModal = React.memo(function CloudAuthModal({
                     placeholder="Confirm password"
                     placeholderTextColor={C.textDim}
                     secureTextEntry={!showAuthConfirmPassword}
+                    keyboardType={showAuthConfirmPassword && Platform.OS === 'android' ? 'visible-password' : 'default'}
                     autoCapitalize="none"
                     autoCorrect={false}
-                    autoComplete="new-password"
+                    spellCheck={false}
+                    autoComplete="password-new"
                     textContentType="newPassword"
                     importantForAutofill="yes"
                     editable={!authSubmitting}

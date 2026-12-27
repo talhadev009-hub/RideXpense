@@ -249,6 +249,40 @@ import { perfLog, perfMark, perfMeasure } from './perfDiagnostics';
 
 let activeScheduleSyncPromise = null;
 let queuedScheduleSync = null;
+let scheduleEpoch = 0;
+let isResettingSchedule = false;
+
+export async function cancelAllScheduledAndResetQueue() {
+  isResettingSchedule = true;
+  scheduleEpoch += 1;
+  if (queuedScheduleSync) {
+    const dropped = queuedScheduleSync;
+    queuedScheduleSync = null;
+    dropped.resolvers.forEach((resolve) => resolve(createDefaultNotificationRuntime()));
+  }
+  try {
+    if (activeScheduleSyncPromise) {
+      try {
+        await activeScheduleSyncPromise;
+      } catch {}
+    }
+    try {
+      await Notifications.cancelAllScheduledNotificationsAsync();
+    } catch {}
+  } finally {
+    isResettingSchedule = false;
+  }
+}
+
+function getEffectiveCloudReminderState(runtime, now) {
+  const scheduledFor = typeof runtime?.cloudBackupScheduledFor === 'string' ? runtime.cloudBackupScheduledFor : null;
+  const scheduledMs = scheduledFor ? Date.parse(scheduledFor) : NaN;
+  const alreadyDelivered = Boolean(runtime?.cloudBackupPushSent) || (Number.isFinite(scheduledMs) && now.getTime() >= scheduledMs);
+  const pendingScheduledDate = !alreadyDelivered && Number.isFinite(scheduledMs) && scheduledMs > now.getTime()
+    ? new Date(scheduledMs)
+    : null;
+  return { alreadyDelivered, pendingScheduledDate };
+}
 
 function buildDayEntryFlags(entries) {
   const map = new Map();
@@ -309,21 +343,29 @@ export function computePushScheduleSignature(entries, settings, now = new Date()
     settings?.monthlyInsights !== false
   );
 
+  const cloudState = getEffectiveCloudReminderState(runtime, now);
   let cloudDueDay = null;
   if (
     activity.isActivelyUsingApp &&
     !isSignedIn &&
     activity.isActiveForCloudSignIn &&
     firstSeenAt &&
-    !runtime?.cloudBackupPushSent
+    !cloudState.alreadyDelivered
   ) {
-    const firstSeenMs = new Date(firstSeenAt).getTime();
-    if (Number.isFinite(firstSeenMs)) {
-      const dueMs = firstSeenMs + CLOUD_BACKUP_REMINDER_DELAY_MS;
-      const reminderDate = new Date(Math.max(dueMs, now.getTime() + DAY_MS));
-      reminderDate.setHours(19, 0, 0, 0);
-      if (reminderDate > now && (reminderDate.getTime() - now.getTime()) <= INACTIVITY_CUTOFF_DAYS * DAY_MS) {
-        cloudDueDay = getDayKey(reminderDate);
+    if (cloudState.pendingScheduledDate) {
+      const diffMs = cloudState.pendingScheduledDate.getTime() - now.getTime();
+      if (diffMs > 0 && diffMs <= INACTIVITY_CUTOFF_DAYS * DAY_MS) {
+        cloudDueDay = getDayKey(cloudState.pendingScheduledDate);
+      }
+    } else {
+      const firstSeenMs = new Date(firstSeenAt).getTime();
+      if (Number.isFinite(firstSeenMs)) {
+        const dueMs = firstSeenMs + CLOUD_BACKUP_REMINDER_DELAY_MS;
+        const reminderDate = new Date(Math.max(dueMs, now.getTime() + DAY_MS));
+        reminderDate.setHours(19, 0, 0, 0);
+        if (reminderDate > now && (reminderDate.getTime() - now.getTime()) <= INACTIVITY_CUTOFF_DAYS * DAY_MS) {
+          cloudDueDay = getDayKey(reminderDate);
+        }
       }
     }
   }
@@ -339,7 +381,7 @@ export function computePushScheduleSignature(entries, settings, now = new Date()
     isSignedIn: Boolean(isSignedIn),
     profileName: String(profileName || '').trim(),
     vehicle: vehicle === 'bike' ? 'bike' : 'car',
-    cloudBackupPushSent: Boolean(runtime?.cloudBackupPushSent),
+    cloudBackupPushSent: cloudState.alreadyDelivered,
     days,
     insightDue,
     cloudDueDay,
@@ -395,6 +437,7 @@ async function executePushScheduleSync(entries, settings, runtime, cloudOptions 
       perfMeasure('notifications.schedule.cancelled', startMs, { reason: options.reason || 'disabled' });
       return {
         ...safeRuntime,
+        cloudBackupScheduledFor: null,
         pendingScheduleSync: false,
         lastScheduleSignature: nextSignature,
       };
@@ -494,35 +537,56 @@ async function executePushScheduleSync(entries, settings, runtime, cloudOptions 
         scheduledCount += 1;
       }
 
-      // 2. 14-day personalized Cloud Backup reminder — ONLY for active users who haven't signed in
-      if (!isSignedIn && activity.isActiveForCloudSignIn && firstSeenAt && !nextRuntime.cloudBackupPushSent) {
-        const firstSeenMs = new Date(firstSeenAt).getTime();
-        if (Number.isFinite(firstSeenMs)) {
-          const dueMs = firstSeenMs + CLOUD_BACKUP_REMINDER_DELAY_MS;
-          const reminderDate = new Date(Math.max(dueMs, now.getTime() + DAY_MS));
-          reminderDate.setHours(19, 0, 0, 0);
-
-          if (reminderDate > now && (reminderDate.getTime() - now.getTime()) <= INACTIVITY_CUTOFF_DAYS * DAY_MS) {
-            const copy = buildCloudBackupReminderCopy(profileName);
-            await Notifications.scheduleNotificationAsync({
-              content: {
-                title: copy.title,
-                body: copy.message,
-                data: { actionTarget: 'Profile', actionParams: { openCloudAuth: true, source: 'cloud-backup-14d' } },
-              },
-              trigger: {
-                type: Notifications.SchedulableTriggerInputTypes.DATE,
-                date: reminderDate,
-                ...(Platform.OS === 'android' ? { channelId: 'default' } : {}),
-              },
-            });
-            scheduledCount += 1;
-            if (now.getTime() >= dueMs) {
-              nextRuntime.cloudBackupPushSent = true;
-            }
+      // 2. 14-day personalized Cloud Backup reminder — ONLY for active users who haven't signed in.
+      //    Track scheduled timestamp (`cloudBackupScheduledFor`) separately so edits before delivery
+      //    preserve & reschedule it, and mark `cloudBackupPushSent = true` only once its time has passed.
+      const cloudState = getEffectiveCloudReminderState(nextRuntime, now);
+      if (isSignedIn) {
+        // Signed-in users don't get the guest reminder — clear any stale scheduled timestamp (#14)
+        nextRuntime.cloudBackupScheduledFor = null;
+      } else if (cloudState.alreadyDelivered) {
+        nextRuntime.cloudBackupPushSent = true;
+        nextRuntime.cloudBackupScheduledFor = null;
+      } else if (activity.isActiveForCloudSignIn && firstSeenAt) {
+        let reminderDate = cloudState.pendingScheduledDate;
+        if (!reminderDate) {
+          const firstSeenMs = new Date(firstSeenAt).getTime();
+          if (Number.isFinite(firstSeenMs)) {
+            const dueMs = firstSeenMs + CLOUD_BACKUP_REMINDER_DELAY_MS;
+            const candidate = new Date(Math.max(dueMs, now.getTime() + DAY_MS));
+            candidate.setHours(19, 0, 0, 0);
+            reminderDate = candidate;
           }
         }
+
+        if (
+          reminderDate &&
+          reminderDate > now &&
+          (reminderDate.getTime() - now.getTime()) <= INACTIVITY_CUTOFF_DAYS * DAY_MS
+        ) {
+          const copy = buildCloudBackupReminderCopy(profileName);
+          await Notifications.scheduleNotificationAsync({
+            content: {
+              title: copy.title,
+              body: copy.message,
+              data: { actionTarget: 'Profile', actionParams: { openCloudAuth: true, source: 'cloud-backup-14d' } },
+            },
+            trigger: {
+              type: Notifications.SchedulableTriggerInputTypes.DATE,
+              date: reminderDate,
+              ...(Platform.OS === 'android' ? { channelId: 'default' } : {}),
+            },
+          });
+          scheduledCount += 1;
+          nextRuntime.cloudBackupScheduledFor = reminderDate.toISOString();
+        } else {
+          nextRuntime.cloudBackupScheduledFor = null;
+        }
+      } else {
+        nextRuntime.cloudBackupScheduledFor = null;
       }
+    } else {
+      nextRuntime.cloudBackupScheduledFor = null;
     }
 
     // 3. Monthly High-CTR Win-Back Notification (fires ONCE per month ONLY if user becomes inactive).
@@ -568,6 +632,10 @@ async function executePushScheduleSync(entries, settings, runtime, cloudOptions 
 }
 
 export function syncPushNotificationSchedules(entries, settings, runtime, cloudOptions = {}, options = {}) {
+  if (isResettingSchedule) {
+    return Promise.resolve(runtime || createDefaultNotificationRuntime());
+  }
+  const myEpoch = scheduleEpoch;
   if (activeScheduleSyncPromise) {
     return new Promise((resolve) => {
       if (queuedScheduleSync) {
@@ -596,9 +664,8 @@ export function syncPushNotificationSchedules(entries, settings, runtime, cloudO
   let latestRuntime = runtime;
   const run = async () => {
     latestRuntime = await executePushScheduleSync(entries, settings, runtime, cloudOptions, options);
-    const firstResult = latestRuntime;
 
-    while (queuedScheduleSync) {
+    while (queuedScheduleSync && myEpoch === scheduleEpoch) {
       const nextJob = queuedScheduleSync;
       queuedScheduleSync = null;
       const mergedRuntime = {
@@ -607,6 +674,10 @@ export function syncPushNotificationSchedules(entries, settings, runtime, cloudO
         lastExpenseMsgIdx: latestRuntime?.lastExpenseMsgIdx ?? nextJob.runtime?.lastExpenseMsgIdx ?? -1,
         lastInsightMsgIdx: latestRuntime?.lastInsightMsgIdx ?? nextJob.runtime?.lastInsightMsgIdx ?? -1,
         cloudBackupPushSent: Boolean(latestRuntime?.cloudBackupPushSent || nextJob.runtime?.cloudBackupPushSent),
+        cloudBackupScheduledFor:
+          latestRuntime && 'cloudBackupScheduledFor' in latestRuntime
+            ? latestRuntime.cloudBackupScheduledFor
+            : (nextJob.runtime?.cloudBackupScheduledFor ?? null),
         lastScheduleSignature: latestRuntime?.lastScheduleSignature ?? nextJob.runtime?.lastScheduleSignature ?? null,
         pendingScheduleSync: Boolean(latestRuntime?.pendingScheduleSync || nextJob.runtime?.pendingScheduleSync),
       };
@@ -620,7 +691,7 @@ export function syncPushNotificationSchedules(entries, settings, runtime, cloudO
       nextJob.resolvers.forEach((resolve) => resolve(latestRuntime));
     }
 
-    return firstResult;
+    return latestRuntime;
   };
 
   activeScheduleSyncPromise = run().finally(() => {
@@ -973,6 +1044,7 @@ export function createDefaultNotificationRuntime() {
     lastInsightMsgIdx: -1,
     lastReminderTimestamp: null,
     cloudBackupPushSent: false,
+    cloudBackupScheduledFor: null,
     winbackMsgOffset: 0,
     pendingScheduleSync: false,
     lastScheduleSignature: null,
@@ -992,6 +1064,7 @@ export function parseNotificationRuntime(value) {
       lastInsightMsgIdx: typeof parsed?.lastInsightMsgIdx === 'number' ? parsed.lastInsightMsgIdx : -1,
       lastReminderTimestamp: typeof parsed?.lastReminderTimestamp === 'string' ? parsed.lastReminderTimestamp : null,
       cloudBackupPushSent: Boolean(parsed?.cloudBackupPushSent),
+      cloudBackupScheduledFor: typeof parsed?.cloudBackupScheduledFor === 'string' ? parsed.cloudBackupScheduledFor : null,
       winbackMsgOffset: typeof parsed?.winbackMsgOffset === 'number' ? parsed.winbackMsgOffset : 0,
       pendingScheduleSync: Boolean(parsed?.pendingScheduleSync),
       lastScheduleSignature: typeof parsed?.lastScheduleSignature === 'string' ? parsed.lastScheduleSignature : null,
