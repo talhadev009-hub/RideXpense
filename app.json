@@ -2,7 +2,7 @@
   "expo": {
     "name": "RideXpense",
     "slug": "ridexpense",
-    "version": "1.0.3",
+    "version": "2.0.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -18,8 +18,9 @@
         "backgroundColor": "#0f1117"
       },
       "edgeToEdgeEnabled": true,
+      "allowBackup": false,
       "package": "com.talhalabs.ridexpense",
-      "versionCode": 4,
+      "versionCode": 6,
       "googleServicesFile": "./google-services.json"
     },
     "web": {

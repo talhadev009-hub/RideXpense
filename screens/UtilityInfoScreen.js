@@ -216,34 +216,62 @@ export default function UtilityInfoScreen({ navigation, route }) {
             <Feather name="info" size={28} color={C.primary} />
           </View>
           <Text style={s.title}>RideXpense</Text>
-          <Text style={s.subtitle}>Because Every Drop of Fuel Counts.</Text>
+          <Text style={s.subtitle}>See what you actually keep after fuel.</Text>
 
           <View style={s.infoCard}>
-            <Text style={s.body}>
-              RideXpense was built for ride-hailing drivers who want a simple and professional way to manage earnings, expenses and business performance.
+            <Text style={s.noteLabel}>PRODUCT OVERVIEW</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>
+              RideXpense is an offline-first income, expense, and profit tracker built specifically for car drivers and bike riders across ride-hailing and delivery platforms.
             </Text>
-            <Text style={[s.body, { marginTop: 12 }]}>
-              Track daily income, fuel expenses, maintenance costs and business insights in one place while maintaining complete control over your data.
+            <Text style={[s.body, { marginTop: 10 }]}>
+              Log daily ride fares, fuel, oil changes, punctures, car washes, food, and maintenance in seconds to see your real take-home savings rate and monthly trends.
+            </Text>
+          </View>
+
+          <View style={s.infoCard}>
+            <Text style={s.noteLabel}>KEY CAPABILITIES</Text>
+            <View style={{ marginTop: 8, paddingLeft: 4 }}>
+              <Text style={s.bulletPoint}>• Live dashboard with monthly KPIs, trend comparisons, and swipeable category charts</Text>
+              <Text style={s.bulletPoint}>• Vehicle-smart categories for Car Drivers & Bike Riders with multi-vehicle history filtering</Text>
+              <Text style={s.bulletPoint}>• Export Center for detailed PDF reports and summary JPG slides</Text>
+              <Text style={s.bulletPoint}>• Optional private Cloud Backup & Sync (Google or Email) with Automatic (Daily, Weekly, Monthly) or Manual modes</Text>
+              <Text style={s.bulletPoint}>• Smart local reminders, interactive walkthrough tutorial, and custom driver avatars</Text>
+            </View>
+          </View>
+
+          <View style={s.infoCard}>
+            <Text style={s.noteLabel}>PRIVACY & INDEPENDENCE</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>
+              Your financial records belong solely to you. RideXpense works offline by default, never sells your personal data, and only uses anonymous aggregated analytics to improve app performance and stability.
+            </Text>
+            <Text style={[s.body, { marginTop: 8 }]}>
+              RideXpense is an independent driver utility and is not affiliated with, endorsed by, or sponsored by any third-party ride-hailing platform.
             </Text>
           </View>
 
           <View style={[s.infoCard, { marginTop: 16 }]}>
             <Text style={s.noteLabel}>DEVELOPER</Text>
-            <Text style={[s.body, { marginTop: 4, color: C.textPrimary }]}>RideXpense Team</Text>
+            <Text style={[s.body, { marginTop: 4, color: C.textPrimary }]}>Talha Labs (RideXpense Team)</Text>
+            <Text style={[s.body, { marginTop: 2, fontSize: 13 }]}>contact.talharasheed@gmail.com</Text>
           </View>
 
-          <TouchableOpacity style={[s.secondaryBtn, { marginTop: 16 }]} onPress={() => navigation.push('UtilityInfo', { type: 'licenses' })}>
+          <TouchableOpacity style={[s.secondaryBtn, { marginTop: 16 }]} onPress={() => navigation.push('UtilityInfo', { type: 'legal' })}>
+            <Feather name="shield" size={18} color={C.tertiary} />
+            <Text style={s.secondaryBtnText}>Legal & Privacy Policy</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity style={[s.secondaryBtn, { marginTop: 12 }]} onPress={() => navigation.push('UtilityInfo', { type: 'licenses' })}>
             <Feather name="code" size={18} color={C.textPrimary} />
             <Text style={s.secondaryBtnText}>Open Source Licenses</Text>
           </TouchableOpacity>
 
           <View style={s.footerMeta}>
             <Text style={s.metaText}>
-              {appVersion !== 'Unknown' 
-                ? `Version ${appVersion} (Build ${appBuild})` 
+              {appVersion !== 'Unknown'
+                ? `Version ${appVersion} (Build ${appBuild})`
                 : 'Version Unknown'}
             </Text>
-            <Text style={s.metaText}>© 2026 RideXpense</Text>
+            <Text style={s.metaText}>© 2026 RideXpense • Talha Labs</Text>
           </View>
         </ScrollView>
       </SafeAreaView>
@@ -253,13 +281,15 @@ export default function UtilityInfoScreen({ navigation, route }) {
   if (type === 'licenses') {
     const licenses = [
       { name: 'React Native', version: '0.81.5', license: 'MIT License' },
-      { name: 'Expo', version: '~54.0.35', license: 'MIT License' },
+      { name: 'Expo', version: '~54.0.37', license: 'MIT License' },
+      { name: 'React Navigation', version: '^7.14.11', license: 'MIT License' },
+      { name: 'React Native Firebase', version: '25.1.0', license: 'Apache-2.0 License' },
+      { name: 'Google Sign-In for React Native', version: '^17.0.0', license: 'MIT License' },
       { name: 'Expo Notifications', version: '~0.32.17', license: 'MIT License' },
-      { name: 'Expo Print', version: '~15.0.8', license: 'MIT License' },
-      { name: 'Expo Sharing', version: '~14.0.8', license: 'MIT License' },
-      { name: 'Expo FileSystem', version: '~17.0.1', license: 'MIT License' },
+      { name: 'Expo Print & Sharing', version: '~15.0.8 / ~14.0.8', license: 'MIT License' },
+      { name: 'Expo FileSystem', version: '~19.0.24', license: 'MIT License' },
       { name: 'AsyncStorage', version: '2.2.0', license: 'MIT License' },
-      { name: 'React Native Chart Kit', version: '^6.12.0', license: 'MIT License' },
+      { name: 'React Native SVG & Chart Kit', version: '15.12.1 / ^6.12.0', license: 'MIT License' },
     ];
 
     return (
@@ -441,71 +471,111 @@ export default function UtilityInfoScreen({ navigation, route }) {
             <Feather name="shield" size={28} color="#4ade80" />
           </View>
           <Text style={s.title}>Legal & Privacy</Text>
-          
+          <Text style={s.subtitle}>How RideXpense protects your privacy, handles optional cloud sync, and governs use of the app.</Text>
+
           <View style={s.infoCard}>
             <Text style={s.noteLabel}>1. PRIVACY & LOCAL-FIRST STORAGE</Text>
-            <Text style={[s.body, { marginTop: 8 }]}>RideXpense is offline-first. By default, your income entries, expense entries, profile details, and preferences are stored locally on your device.</Text>
-            <Text style={[s.body, { marginTop: 8 }]}>We do not sell your personal or financial data. Exported PDF and JPG reports remain on your device unless you explicitly choose to share them.</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>
+              RideXpense is offline-first by default. Your ride income entries, expense entries, profile details, and app preferences are stored locally on your device.
+            </Text>
+            <Text style={[s.body, { marginTop: 8 }]}>
+              We do not sell, rent, or trade your personal or financial data. Exported PDF and JPG reports remain private on your device unless you explicitly choose to share them using your device's share menu.
+            </Text>
           </View>
 
           <View style={s.infoCard}>
-            <Text style={s.noteLabel}>2. OPTIONAL CLOUD BACKUP & SYNC</Text>
-            <Text style={[s.body, { marginTop: 8 }]}>If you choose to sign in with Google or Email & Password, RideXpense backs up the following to your private Cloud Firestore account so you can restore your data across devices:</Text>
-            <View style={{ marginTop: 4, paddingLeft: 8 }}>
-              <Text style={s.bulletPoint}>• Income and expense entries</Text>
-              <Text style={s.bulletPoint}>• Profile details (name, vehicle, optional gender, ride platforms, and avatar ID or compressed profile photo)</Text>
-              <Text style={s.bulletPoint}>• App and report preferences</Text>
+            <Text style={s.noteLabel}>2. OPTIONAL CLOUD BACKUP, AUTH & 7-DAY GRACE PERIOD</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>
+              Signing in is optional. If you choose to sign in using Google Sign-In or Email & Password (powered by Google Firebase Authentication), RideXpense backs up the following to your private Cloud Firestore account so you can restore your data across devices:
+            </Text>
+            <View style={{ marginTop: 6, paddingLeft: 8 }}>
+              <Text style={s.bulletPoint}>• Income and expense entries (including vehicle tag, category, date, amount, and optional notes)</Text>
+              <Text style={s.bulletPoint}>• Driver profile details (name, vehicle type, optional gender, optional phone/city, ride platforms, and preset avatar ID or optional compressed profile photo)</Text>
+              <Text style={s.bulletPoint}>• Report preferences, notification preferences, and app rating status</Text>
             </View>
-            <Text style={[s.body, { marginTop: 4 }]}>If you sign in and decline restoring an existing backup, that old cloud backup is scheduled for permanent deletion after 7 days (you can restore it anytime within those 7 days by signing in again).</Text>
-            <Text style={[s.body, { marginTop: 8 }]}>You retain full ownership of your data and may sign out or use RideXpense locally at any time.</Text>
+            <Text style={[s.body, { marginTop: 6 }]}>
+              You can choose between Automatic Backup (Daily — prioritized at night before midnight, Weekly, or Monthly) or Manual Backup in Backup Options. While offline, your rides remain safely on your phone and sync once internet returns.
+            </Text>
+            <Text style={[s.body, { marginTop: 8 }]}>
+              If you sign in to an account with an existing backup and choose not to restore it, that previous cloud backup is scheduled for permanent deletion after 7 days (verified using network time). You can restore it anytime within those 7 days by signing back in.
+            </Text>
+            <Text style={[s.body, { marginTop: 8 }]}>
+              Each user's cloud data is strictly isolated to their own authenticated account via Firebase Security Rules. You retain full ownership of your data, may sign out anytime while keeping your local rides on your phone, or clear local data and app-private exports via Reset All Data.
+            </Text>
           </View>
 
           <View style={s.infoCard}>
-            <Text style={s.noteLabel}>3. ANONYMOUS ANALYTICS & IN-APP FEEDBACK</Text>
-            <Text style={[s.body, { marginTop: 8 }]}>RideXpense uses Google Analytics for Firebase (GA4) to understand app usage and improve the experience. This includes screens visited, feature usage (such as adding entries or exporting reports), and anonymous driver segments (vehicle type, optional gender, selected platforms, and rounded amount ranges).</Text>
-            <Text style={[s.body, { marginTop: 8 }]}>Your name, email address, entry notes, and exact personal transaction amounts are never sent to analytics.</Text>
-            <Text style={[s.body, { marginTop: 8 }]}>If you choose to submit feedback using the in-app Feedback form, your selected category, message, app version, and optional contact email are sent directly to our support inbox in Cloud Firestore so we can improve the app.</Text>
+            <Text style={s.noteLabel}>3. EXPORT CENTER & MONTHLY QUOTAS</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>
+              Generating monthly PDF and JPG reports requires signing in to an account. New accounts receive 10 free exports during their first 30 days after sign-up (non-rollover), followed by 3 free exports per 30-day cycle.
+            </Text>
+            <Text style={[s.body, { marginTop: 8 }]}>
+              Export usage counters are stored in your private account metadata and verified against Firebase server timestamps to ensure fair, accurate quota tracking.
+            </Text>
           </View>
 
           <View style={s.infoCard}>
-            <Text style={s.noteLabel}>4. NOTIFICATIONS</Text>
-            <Text style={[s.body, { marginTop: 8 }]}>RideXpense requests notification permission for:</Text>
-            <View style={{ marginTop: 4, paddingLeft: 8 }}>
-              <Text style={s.bulletPoint}>• Daily income and expense reminders (while actively using the app)</Text>
+            <Text style={s.noteLabel}>4. ANONYMOUS ANALYTICS & IN-APP FEEDBACK</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>
+              RideXpense uses Google Analytics for Firebase (GA4) to understand feature usage, monitor app reliability, and improve driver tools. Analytics events include screens visited, general feature actions (such as adding entries or exporting reports), and anonymous driver segments (vehicle type, optional gender, selected platforms, and rounded amount ranges).
+            </Text>
+            <Text style={[s.body, { marginTop: 8 }]}>
+              Your name, email address, phone number, personal entry notes, and exact transaction amounts are never sent to analytics.
+            </Text>
+            <Text style={[s.body, { marginTop: 8 }]}>
+              If you voluntarily submit a message through Feedback & Support, your selected category, message, app version/build, vehicle type, platform, and optional contact email are stored in Cloud Firestore solely so our team can assist you and improve RideXpense.
+            </Text>
+          </View>
+
+          <View style={s.infoCard}>
+            <Text style={s.noteLabel}>5. LOCAL NOTIFICATIONS & REMINDERS</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>
+              With your permission, RideXpense schedules on-device local notifications for:
+            </Text>
+            <View style={{ marginTop: 6, paddingLeft: 8 }}>
+              <Text style={s.bulletPoint}>• Daily evening income and expense reminders (only while actively using the app)</Text>
               <Text style={s.bulletPoint}>• Monthly insights and report export confirmations</Text>
-              <Text style={s.bulletPoint}>• Optional cloud backup reminder for active local-only users</Text>
-              <Text style={s.bulletPoint}>• Occasional monthly re-engagement reminder if inactive</Text>
+              <Text style={s.bulletPoint}>• A one-time cloud backup reminder for active local-only users</Text>
+              <Text style={s.bulletPoint}>• Occasional monthly re-engagement nudges if inactive</Text>
             </View>
-            <Text style={[s.body, { marginTop: 4 }]}>You can manage or disable notifications at any time from Notification Preferences or system settings.</Text>
+            <Text style={[s.body, { marginTop: 6 }]}>
+              You can customize or disable notifications at any time in Notification Preferences or your device's system settings. Your in-app opt-out choice is respected across app restarts.
+            </Text>
           </View>
 
           <View style={s.infoCard}>
-            <Text style={s.noteLabel}>5. TERMS OF USE</Text>
-            <Text style={[s.body, { marginTop: 8 }]}>RideXpense is intended solely as a personal financial tracking tool for ride-hailing drivers.</Text>
-            <Text style={[s.body, { marginTop: 8 }]}>The application does not provide:</Text>
-            <View style={{ marginTop: 4, paddingLeft: 8 }}>
-              <Text style={s.bulletPoint}>• Financial advice</Text>
-              <Text style={s.bulletPoint}>• Tax advice</Text>
-              <Text style={s.bulletPoint}>• Investment advice</Text>
-              <Text style={s.bulletPoint}>• Accounting services</Text>
+            <Text style={s.noteLabel}>6. TERMS OF USE, TRADEMARKS & DISCLAIMERS</Text>
+            <Text style={[s.body, { marginTop: 8 }]}>
+              RideXpense is provided strictly as a personal income and expense tracking tool for drivers. The application does not provide:
+            </Text>
+            <View style={{ marginTop: 6, paddingLeft: 8 }}>
+              <Text style={s.bulletPoint}>• Financial or investment advice</Text>
+              <Text style={s.bulletPoint}>• Tax, legal, or accounting services</Text>
             </View>
-            <Text style={[s.body, { marginTop: 4 }]}>Users remain responsible for verifying the accuracy of exported reports and financial records.</Text>
+            <Text style={[s.body, { marginTop: 6 }]}>
+              You remain solely responsible for verifying the accuracy of your recorded entries and exported reports before using them for tax, fleet, or financial purposes.
+            </Text>
+            <Text style={[s.body, { marginTop: 8 }]}>
+              Third-party platform names mentioned in the app (such as Uber, InDriver, Yango, or Careem) are trademarks of their respective owners. RideXpense is an independent application and is not affiliated with, endorsed by, or sponsored by any ride-hailing or delivery company.
+            </Text>
           </View>
 
           <View style={s.infoCard}>
-            <Text style={s.noteLabel}>6. CONTACT INFORMATION</Text>
-            <Text style={[s.body, { marginTop: 8, color: C.textPrimary }]}>Developer: RideXpense Team</Text>
-            <Text style={[s.body, { marginTop: 4 }]}>Tagline: Because Every Drop of Fuel Counts.</Text>
+            <Text style={s.noteLabel}>7. CONTACT & DATA DELETION REQUESTS</Text>
+            <Text style={[s.body, { marginTop: 8, color: C.textPrimary }]}>Developer: Talha Labs (RideXpense Team)</Text>
             <Text style={[s.body, { marginTop: 4 }]}>Support Email: contact.talharasheed@gmail.com</Text>
             <Text style={[s.body, { marginTop: 4 }]}>Expected Response Time: Within 24 hours</Text>
-            
+            <Text style={[s.body, { marginTop: 8 }]}>
+              To request permanent deletion of your cloud account or stored backup data at any time, email our support address from your registered account email.
+            </Text>
+
             <View style={{ marginTop: 16, paddingTop: 16, borderTopWidth: 1, borderTopColor: C.border }}>
               <Text style={s.metaText}>
-                {appVersion !== 'Unknown' 
-                  ? `Version ${appVersion} (Build ${appBuild})` 
+                {appVersion !== 'Unknown'
+                  ? `Version ${appVersion} (Build ${appBuild})`
                   : 'Version Unknown'}
               </Text>
-              <Text style={s.metaText}>© 2026 RideXpense</Text>
+              <Text style={s.metaText}>© 2026 RideXpense • Talha Labs</Text>
             </View>
           </View>
 

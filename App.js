@@ -112,6 +112,26 @@ export default function App() {
   statusRef.current = status;
 
   const dispatchNotificationResponse = useCallback((response) => {
+    const data = response?.notification?.request?.content?.data;
+    const actionTarget = typeof data?.actionTarget === 'string' ? data.actionTarget : null;
+    const isRideXpenseNotification = Boolean(
+      data?.ridexpenseNotification === true ||
+      actionTarget === 'InsightDetail' ||
+      actionTarget === 'Add' ||
+      actionTarget === 'History' ||
+      actionTarget === 'Reports' ||
+      actionTarget === 'Profile' ||
+      actionTarget === 'Dashboard' ||
+      actionTarget === 'Notifications'
+    );
+
+    // Ignore non-notification launch intents (e.g. Google Play Store "Open" button
+    // extras forwarded by expo-notifications' ExpoNotificationLifecycleListener).
+    if (!isRideXpenseNotification) {
+      Notifications.clearLastNotificationResponseAsync?.().catch(() => {});
+      return;
+    }
+
     const requestId = response?.notification?.request?.identifier || null;
     if (requestId && handledNotificationIdRef.current === requestId) return;
     if (!navigationRef.isReady() || statusRef.current !== 'main') {
@@ -122,31 +142,36 @@ export default function App() {
       handledNotificationIdRef.current = requestId;
     }
     pendingNotificationResponseRef.current = null;
-    const data = response?.notification?.request?.content?.data;
+    Notifications.clearLastNotificationResponseAsync?.().catch(() => {});
 
-    if (data?.actionTarget === 'InsightDetail') {
-      navigationRef.navigate('InsightDetail', { ...data.actionParams });
-    } else if (data?.actionTarget === 'Add') {
+    if (actionTarget === 'InsightDetail') {
+      navigationRef.navigate('InsightDetail', { ...(data.actionParams || {}) });
+    } else if (actionTarget === 'Add') {
       navigationRef.navigate('Main', {
         screen: 'Add',
-        params: { ...data.actionParams }
+        params: { ...(data.actionParams || {}) }
       });
-    } else if (data?.actionTarget === 'Reports') {
+    } else if (actionTarget === 'History') {
+      navigationRef.navigate('Main', {
+        screen: 'History',
+        params: { ...(data.actionParams || {}) }
+      });
+    } else if (actionTarget === 'Reports') {
       navigationRef.navigate('Main', {
         screen: 'Reports',
-        params: { ...data.actionParams }
+        params: { ...(data.actionParams || {}) }
       });
-    } else if (data?.actionTarget === 'Profile') {
+    } else if (actionTarget === 'Profile') {
       navigationRef.navigate('Main', {
         screen: 'Profile',
-        params: { ...data.actionParams }
+        params: { ...(data.actionParams || {}) }
       });
-    } else if (data?.actionTarget === 'Dashboard') {
+    } else if (actionTarget === 'Dashboard') {
       navigationRef.navigate('Main', {
         screen: 'Dashboard',
-        params: { ...data.actionParams }
+        params: { ...(data.actionParams || {}) }
       });
-    } else {
+    } else if (actionTarget === 'Notifications' || data?.ridexpenseNotification === true) {
       navigationRef.navigate('Notifications');
     }
   }, []);

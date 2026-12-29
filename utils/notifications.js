@@ -394,7 +394,11 @@ export async function triggerPushNotification(title, message, data = {}) {
       content: {
         title,
         body: message,
-        data,
+        data: {
+          ridexpenseNotification: true,
+          actionTarget: 'Notifications',
+          ...(data && typeof data === 'object' ? data : {}),
+        },
       },
       trigger: null,
     });
