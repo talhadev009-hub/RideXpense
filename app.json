@@ -39,7 +39,17 @@
       "@react-native-firebase/auth",
       "@react-native-firebase/analytics",
       "@react-native-google-signin/google-signin",
-      "expo-build-properties"
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableMinifyInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true,
+            "extraProguardRules": "-keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,Exceptions,InnerClasses,EnclosingMethod\n-renamesourcefileattribute SourceFile\n# expo-notifications 0.32.17 omits consumerProguardFiles in its build.gradle\n-keep class expo.modules.notifications.** { *; }\n# React Native New Architecture dynamic module info providers\n-keep class * implements com.facebook.react.module.model.ReactModuleInfoProvider { *; }\n-keep class * implements com.facebook.react.ReactPackage { public <init>(...); }\n# Firebase dynamic component registrars\n-keep class * implements com.google.firebase.components.ComponentRegistrar { *; }"
+          }
+        }
+      ],
+      "./plugins/withAndroidResourceKeep"
     ],
     "extra": {
       "eas": {

@@ -102,6 +102,26 @@ function MainTabs() {
   );
 }
 
+const VALID_NOTIFICATION_TARGETS = new Set([
+  'InsightDetail',
+  'Add',
+  'History',
+  'Reports',
+  'Profile',
+  'Dashboard',
+  'Notifications',
+]);
+
+function clearLastNotificationResponseSafe() {
+  try {
+    if (typeof Notifications.clearLastNotificationResponse === 'function') {
+      Notifications.clearLastNotificationResponse();
+    } else if (typeof Notifications.clearLastNotificationResponseAsync === 'function') {
+      Promise.resolve(Notifications.clearLastNotificationResponseAsync()).catch(() => {});
+    }
+  } catch {}
+}
+
 export default function App() {
   const [status, setStatus] = useState('loading'); // 'loading' | 'onboarding' | 'main'
   const [activeRoute, setActiveRoute] = useState('Dashboard');
@@ -116,19 +136,13 @@ export default function App() {
     const actionTarget = typeof data?.actionTarget === 'string' ? data.actionTarget : null;
     const isRideXpenseNotification = Boolean(
       data?.ridexpenseNotification === true ||
-      actionTarget === 'InsightDetail' ||
-      actionTarget === 'Add' ||
-      actionTarget === 'History' ||
-      actionTarget === 'Reports' ||
-      actionTarget === 'Profile' ||
-      actionTarget === 'Dashboard' ||
-      actionTarget === 'Notifications'
+      (actionTarget && VALID_NOTIFICATION_TARGETS.has(actionTarget))
     );
 
     // Ignore non-notification launch intents (e.g. Google Play Store "Open" button
     // extras forwarded by expo-notifications' ExpoNotificationLifecycleListener).
     if (!isRideXpenseNotification) {
-      Notifications.clearLastNotificationResponseAsync?.().catch(() => {});
+      clearLastNotificationResponseSafe();
       return;
     }
 
@@ -142,7 +156,7 @@ export default function App() {
       handledNotificationIdRef.current = requestId;
     }
     pendingNotificationResponseRef.current = null;
-    Notifications.clearLastNotificationResponseAsync?.().catch(() => {});
+    clearLastNotificationResponseSafe();
 
     if (actionTarget === 'InsightDetail') {
       navigationRef.navigate('InsightDetail', { ...(data.actionParams || {}) });
@@ -213,7 +227,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const sub = DeviceEventEmitter.addListener('RESET_APP', () => setStatus('onboarding'));
+    const sub = DeviceEventEmitter.addListener('RESET_APP', () => {
+      pendingNotificationResponseRef.current = null;
+      setStatus('onboarding');
+    });
     const restoreSub = DeviceEventEmitter.addListener('CLOUD_BACKUP_RESTORED', () => {
       AsyncStorage.multiSet([
         ['rt_tutorial_completed', 'true'],
