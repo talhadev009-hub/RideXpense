@@ -12,6 +12,7 @@ import AvatarPickerModal from '../components/AvatarPickerModal';
 import CloudAuthModal from '../components/CloudAuthModal';
 import ResetDataModal from '../components/ResetDataModal';
 import { seedDummyData, clearDummyData } from '../services/devSeedData';
+import { grantDevModeExports, clearDevModeExports, DEVMODE_EXPORT_LIMIT } from '../services/exportQuota';
 import { invalidateEntriesCache } from '../services/entriesStore';
 import { invalidateCloudSession } from '../services/cloudSync';
 import * as FileSystem from 'expo-file-system';
@@ -135,23 +136,38 @@ export default function ProfileScreen({ navigation, route }) {
     return blurUnsub;
   }, [navigation]);
 
-  useEffect(() => {
-    if (!route?.params?.openCloudAuth) return undefined;
-    navigation.setParams({ openCloudAuth: undefined });
-    if (user) return undefined;
+  const openCloudAuthTimerRef = useRef(null);
+  const openCloudAuthTaskRef = useRef(null);
 
-    // Wait for stack/tab screen transition animation to finish before opening the modal
-    let timer = null;
-    const task = InteractionManager.runAfterInteractions(() => {
-      timer = setTimeout(() => {
+  useEffect(() => {
+    return () => {
+      openCloudAuthTaskRef.current?.cancel?.();
+      if (openCloudAuthTimerRef.current) {
+        clearTimeout(openCloudAuthTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!route?.params?.openCloudAuth) return;
+    navigation.setParams({ openCloudAuth: undefined });
+    if (user) return;
+
+    // Cancel any previous pending open before scheduling a fresh one
+    openCloudAuthTaskRef.current?.cancel?.();
+    if (openCloudAuthTimerRef.current) {
+      clearTimeout(openCloudAuthTimerRef.current);
+      openCloudAuthTimerRef.current = null;
+    }
+
+    // Wait for stack/tab screen transition animation to finish before opening the modal.
+    // Stored in refs so clearing openCloudAuth param does NOT cancel the timer.
+    openCloudAuthTaskRef.current = InteractionManager.runAfterInteractions(() => {
+      openCloudAuthTimerRef.current = setTimeout(() => {
+        openCloudAuthTimerRef.current = null;
         setShowAuthModal(true);
       }, 180);
     });
-
-    return () => {
-      task?.cancel?.();
-      if (timer) clearTimeout(timer);
-    };
   }, [route?.params?.openCloudAuth, user, navigation]);
 
   const isValidName = tempName.trim().length > 0 && /[A-Za-z]/.test(tempName);
@@ -379,6 +395,7 @@ export default function ProfileScreen({ navigation, route }) {
         multiVehicle,
         months: 6,
       });
+      await grantDevModeExports(DEVMODE_EXPORT_LIMIT);
       if (multiVehicle) {
         setHasChangedVehicle(true);
       }
@@ -389,7 +406,7 @@ export default function ProfileScreen({ navigation, route }) {
       setShowResetModal(false);
       Alert.alert(
         'Dummy Data Loaded',
-        `Added ${res.addedCount} test entries across ${res.months} months (including today)${multiVehicle ? ' for both Car & Bike' : ''}.\n\nStored in local storage only — never uploaded to Cloud Backup.`
+        `Added ${res.addedCount} test entries across ${res.months} months (including today)${multiVehicle ? ' for both Car & Bike' : ''} and unlocked ${DEVMODE_EXPORT_LIMIT} free local test exports.\n\nStored in local storage only — never uploaded to Cloud Backup.`
       );
     } catch (e) {
       console.error('Seed dummy data failed:', e);
@@ -397,16 +414,30 @@ export default function ProfileScreen({ navigation, route }) {
     }
   }, [profile?.vehicle, setHasChangedVehicle, setMonth, setYear, refreshNotifications]);
 
+  const handleGrantDevExports = useCallback(async () => {
+    try {
+      await grantDevModeExports(DEVMODE_EXPORT_LIMIT);
+      setShowResetModal(false);
+      Alert.alert(
+        'Test Exports Unlocked',
+        `Granted ${DEVMODE_EXPORT_LIMIT} free PDF + JPG exports in Export Center.\n\nLocal only — never synced to Cloud Backup.`
+      );
+    } catch (e) {
+      Alert.alert('Error', e?.message || 'Could not grant test exports.');
+    }
+  }, []);
+
   const handleClearDummyData = useCallback(async () => {
     try {
       const res = await clearDummyData();
+      await clearDevModeExports();
       await refreshNotifications(res.entries, { reason: 'data-change' });
       setShowResetModal(false);
       Alert.alert(
         'Dummy Data Cleared',
         res.removedCount > 0
-          ? `Removed ${res.removedCount} test entries. Your real entries remain untouched.`
-          : 'No dummy test entries were found.'
+          ? `Removed ${res.removedCount} test entries and cleared local dev export credits. Your real entries remain untouched.`
+          : 'Cleared local dev export credits. No dummy test entries were found.'
       );
     } catch (e) {
       console.error('Clear dummy data failed:', e);
@@ -1206,6 +1237,7 @@ export default function ProfileScreen({ navigation, route }) {
         onSyncBeforeReset={handleSyncBeforeReset}
         onReset={handleReset}
         onSeedDummyData={handleSeedDummyData}
+        onGrantDevExports={handleGrantDevExports}
         onClearDummyData={handleClearDummyData}
       />
 

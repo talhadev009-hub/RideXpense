@@ -1,10 +1,62 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 
 const IS_EXPO_GO = Constants.appOwnership === 'expo' || Constants.executionEnvironment === 'storeClient';
 
 export const FIRST_MONTH_EXPORT_LIMIT = 10;
 export const MONTHLY_EXPORT_LIMIT = 3;
+export const DEVMODE_EXPORT_LIMIT = 20;
+const DEVMODE_EXPORT_QUOTA_KEY = 'rt_devmode_export_credits';
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * Local-only DEVMODE export credits (20 free exports).
+ * Stored strictly in AsyncStorage — NEVER uploaded to Firestore or Cloud Backup.
+ */
+export async function grantDevModeExports(count = DEVMODE_EXPORT_LIMIT) {
+  const limit = Math.max(1, Number(count) || DEVMODE_EXPORT_LIMIT);
+  const payload = { limit, remaining: limit, localOnly: true };
+  await AsyncStorage.setItem(DEVMODE_EXPORT_QUOTA_KEY, JSON.stringify(payload));
+  return {
+    isDevMode: true,
+    isFirstMonth: false,
+    limit,
+    used: 0,
+    remaining: limit,
+    resetsAtMs: null,
+    serverVerified: true,
+  };
+}
+
+export async function clearDevModeExports() {
+  await AsyncStorage.removeItem(DEVMODE_EXPORT_QUOTA_KEY).catch(() => {});
+}
+
+export async function getDevModeExportQuota() {
+  try {
+    const raw = await AsyncStorage.getItem(DEVMODE_EXPORT_QUOTA_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    const limit = Number(parsed?.limit) || DEVMODE_EXPORT_LIMIT;
+    const remaining = Number(parsed?.remaining);
+    if (!Number.isFinite(remaining) || remaining <= 0) {
+      return null;
+    }
+    const clampedRemaining = Math.min(limit, Math.max(0, Math.floor(remaining)));
+    if (clampedRemaining <= 0) return null;
+    return {
+      isDevMode: true,
+      isFirstMonth: false,
+      limit,
+      used: Math.max(0, limit - clampedRemaining),
+      remaining: clampedRemaining,
+      resetsAtMs: null,
+      serverVerified: true,
+    };
+  } catch {
+    return null;
+  }
+}
 
 let firestoreModule = null;
 
@@ -162,6 +214,11 @@ export async function initExportQuotaOnSignUp(uid) {
  * and computes remaining exports using Google's authoritative server clock.
  */
 export async function fetchExportQuota(uid) {
+  const devQuota = await getDevModeExportQuota();
+  if (devQuota && devQuota.remaining > 0) {
+    return devQuota;
+  }
+
   if (!uid) {
     return { requiresSignIn: true, serverVerified: false };
   }
@@ -197,6 +254,28 @@ export async function fetchExportQuota(uid) {
  * impossible to bypass via changing the phone's system date or going offline.
  */
 export async function consumeExportQuota(uid) {
+  const devQuota = await getDevModeExportQuota();
+  if (devQuota && devQuota.remaining > 0) {
+    const nextRemaining = Math.max(0, devQuota.remaining - 1);
+    if (nextRemaining > 0) {
+      await AsyncStorage.setItem(
+        DEVMODE_EXPORT_QUOTA_KEY,
+        JSON.stringify({ limit: devQuota.limit, remaining: nextRemaining, localOnly: true })
+      );
+    } else {
+      await AsyncStorage.removeItem(DEVMODE_EXPORT_QUOTA_KEY).catch(() => {});
+    }
+    return {
+      isDevMode: true,
+      isFirstMonth: false,
+      limit: devQuota.limit,
+      used: devQuota.limit - nextRemaining,
+      remaining: nextRemaining,
+      resetsAtMs: null,
+      serverVerified: true,
+    };
+  }
+
   if (!uid) {
     const err = new Error('Please sign in to export reports.');
     err.code = 'EXPORT_SIGN_IN_REQUIRED';

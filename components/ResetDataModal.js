@@ -36,6 +36,7 @@ const ResetDataModal = React.memo(function ResetDataModal({
   onSyncBeforeReset,
   onReset,
   onSeedDummyData,
+  onGrantDevExports,
   onClearDummyData,
 }) {
   const [resetStep, setResetStep] = useState(1);
@@ -285,6 +286,21 @@ const ResetDataModal = React.memo(function ResetDataModal({
                   <Text style={s.devBtnText}>Seed 6 Months (Car + Bike)</Text>
                   <Text style={{ fontSize: 11, color: C.textDim, marginTop: 2 }}>
                     Mixed Car & Bike months + unlocks History vehicle filter
+                  </Text>
+                </View>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={s.devBtn}
+                activeOpacity={0.8}
+                disabled={loading}
+                onPress={() => runAction(() => onGrantDevExports?.())}
+              >
+                <Feather name="download" size={18} color={C.primary} />
+                <View style={{ flex: 1 }}>
+                  <Text style={s.devBtnText}>Grant 20 Free Test Exports</Text>
+                  <Text style={{ fontSize: 11, color: C.textDim, marginTop: 2 }}>
+                    Local-only PDF & JPG credits — never synced to Cloud Backup
                   </Text>
                 </View>
               </TouchableOpacity>

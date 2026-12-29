@@ -476,10 +476,14 @@ export function NotificationProvider({ children }) {
       let permissionState = 'undetermined';
       if (status === 'granted') {
         permissionState = 'granted';
-      } else if (hasRequested || canAskAgain === false) {
-        permissionState = 'denied';
-      } else {
+      } else if (!hasRequested) {
+        // On Android 13+ (API 33+), shouldShowRequestPermissionRationale returns false
+        // before the first prompt, causing expo-notifications to report canAskAgain=false
+        // on fresh installs. If we have never prompted yet, keep it undetermined so the
+        // first-run OS permission dialog can appear.
         permissionState = 'undetermined';
+      } else {
+        permissionState = 'denied';
       }
 
       setOsPermission(permissionState);

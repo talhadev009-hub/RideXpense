@@ -1483,19 +1483,21 @@ export default function ExportScreen({ navigation, route }) {
   }, [exportCacheKey, hasEntries, month, report, year]);
 
   const loadQuota = useCallback(async () => {
-    if (!uid) {
-      setQuota(null);
-      setQuotaError('');
-      setQuotaLoading(false);
-      return;
-    }
     setQuotaLoading(true);
     setQuotaError('');
     try {
       const state = await fetchExportQuota(uid);
-      setQuota(state);
+      if (state?.requiresSignIn) {
+        setQuota(null);
+      } else {
+        setQuota(state);
+      }
     } catch {
-      setQuotaError('Connect to the internet to verify your export quota.');
+      if (uid) {
+        setQuotaError('Connect to the internet to verify your export quota.');
+      } else {
+        setQuota(null);
+      }
     } finally {
       setQuotaLoading(false);
     }
@@ -1540,25 +1542,30 @@ export default function ExportScreen({ navigation, route }) {
 
   // Pre-flight check BEFORE rendering image/PDF so blocked users fail fast without rendering
   const precheckExportEligibility = useCallback(async () => {
-    if (!uid) {
-      showCloudDialog({
-        tone: 'info',
-        icon: 'lock',
-        title: 'Sign In to Export',
-        message: 'Exporting PDF and JPG reports requires a free RideXpense account. Sign up to get 10 free exports in your first month (3/month after that).',
-        details: [
-          { label: 'First Month (New Accounts)', value: `${FIRST_MONTH_EXPORT_LIMIT} free exports`, valueColor: C.income },
-          { label: 'Following Months', value: `${MONTHLY_EXPORT_LIMIT} free / month` },
-        ],
-        cancelLabel: 'Cancel',
-        confirmLabel: 'Sign In',
-        onConfirm: openAuthForExport,
-      });
-      return false;
-    }
-
     try {
       const latest = await fetchExportQuota(uid);
+      if (latest?.isDevMode && latest.remaining > 0) {
+        setQuota(latest);
+        setQuotaError('');
+        return true;
+      }
+      if (!uid || latest?.requiresSignIn) {
+        showCloudDialog({
+          tone: 'info',
+          icon: 'lock',
+          title: 'Sign In to Export',
+          message: 'Exporting PDF and JPG reports requires a free RideXpense account. Sign up to get 10 free exports in your first month (3/month after that).',
+          details: [
+            { label: 'First Month (New Accounts)', value: `${FIRST_MONTH_EXPORT_LIMIT} free exports`, valueColor: C.income },
+            { label: 'Following Months', value: `${MONTHLY_EXPORT_LIMIT} free / month` },
+          ],
+          cancelLabel: 'Cancel',
+          confirmLabel: 'Sign In',
+          onConfirm: openAuthForExport,
+        });
+        return false;
+      }
+
       setQuota(latest);
       setQuotaError('');
       if (latest.requiresNativeBuild) {
@@ -1587,6 +1594,22 @@ export default function ExportScreen({ navigation, route }) {
       }
       return true;
     } catch {
+      if (!uid) {
+        showCloudDialog({
+          tone: 'info',
+          icon: 'lock',
+          title: 'Sign In to Export',
+          message: 'Exporting PDF and JPG reports requires a free RideXpense account. Sign up to get 10 free exports in your first month (3/month after that).',
+          details: [
+            { label: 'First Month (New Accounts)', value: `${FIRST_MONTH_EXPORT_LIMIT} free exports`, valueColor: C.income },
+            { label: 'Following Months', value: `${MONTHLY_EXPORT_LIMIT} free / month` },
+          ],
+          cancelLabel: 'Cancel',
+          confirmLabel: 'Sign In',
+          onConfirm: openAuthForExport,
+        });
+        return false;
+      }
       showCloudDialog({
         tone: 'error',
         icon: 'wifi-off',
@@ -1758,7 +1781,7 @@ export default function ExportScreen({ navigation, route }) {
         ) : (
           <Animated.View style={{ opacity: contentOpacity }}>
             {/* Export Quota / Sign-In Gate Card */}
-            {!uid ? (
+            {!uid && !quota?.isDevMode ? (
               <TouchableOpacity activeOpacity={0.86} style={s.quotaCardLocked} onPress={openAuthForExport}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                   <View style={s.quotaIconWrap}>
@@ -1776,9 +1799,9 @@ export default function ExportScreen({ navigation, route }) {
             ) : (
               <View style={s.quotaCard}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                  <View style={[s.quotaBadge, quota?.isFirstMonth ? s.quotaBadgeBonus : s.quotaBadgeStandard]}>
-                    <Text style={[s.quotaBadgeTxt, { color: quota?.isFirstMonth ? C.income : C.primary }]}>
-                      {quota?.isFirstMonth ? 'FIRST MONTH BONUS' : 'MONTHLY QUOTA'}
+                  <View style={[s.quotaBadge, (quota?.isFirstMonth || quota?.isDevMode) ? s.quotaBadgeBonus : s.quotaBadgeStandard]}>
+                    <Text style={[s.quotaBadgeTxt, { color: (quota?.isFirstMonth || quota?.isDevMode) ? C.income : C.primary }]}>
+                      {quota?.isDevMode ? 'DEV MODE (LOCAL ONLY)' : (quota?.isFirstMonth ? 'FIRST MONTH BONUS' : 'MONTHLY QUOTA')}
                     </Text>
                   </View>
                   {quotaError ? (
@@ -1802,17 +1825,19 @@ export default function ExportScreen({ navigation, route }) {
                           s.quotaFill,
                           {
                             width: `${Math.min(100, Math.max(0, (quota.remaining / (quota.limit || 1)) * 100))}%`,
-                            backgroundColor: quota.remaining === 0 ? C.error : (quota.isFirstMonth ? C.income : C.primary),
+                            backgroundColor: quota.remaining === 0 ? C.error : ((quota.isFirstMonth || quota.isDevMode) ? C.income : C.primary),
                           },
                         ]}
                       />
                     </View>
                     <Text style={s.quotaNote}>
-                      {quota.isFirstMonth
-                        ? `10 free PDF + JPG exports for your first month only (no rollover). After ${formatResetDate(quota.firstMonthEndsAtMs)}: 3 free/month.`
-                        : quota.remaining === 0
-                          ? `Monthly limit of 3 free PDF + JPG exports reached. Resets on ${formatResetDate(quota.resetsAtMs)} (no rollover).`
-                          : `3 free PDF + JPG exports per month (no rollover). Resets on ${formatResetDate(quota.resetsAtMs)}.`}
+                      {quota.isDevMode
+                        ? `${quota.limit} free local test exports (PDF + JPG). Stored on device only — never synced to Cloud Backup.`
+                        : quota.isFirstMonth
+                          ? `10 free PDF + JPG exports for your first month only (no rollover). After ${formatResetDate(quota.firstMonthEndsAtMs)}: 3 free/month.`
+                          : quota.remaining === 0
+                            ? `Monthly limit of 3 free PDF + JPG exports reached. Resets on ${formatResetDate(quota.resetsAtMs)} (no rollover).`
+                            : `3 free PDF + JPG exports per month (no rollover). Resets on ${formatResetDate(quota.resetsAtMs)}.`}
                     </Text>
                   </>
                 ) : quotaError ? (

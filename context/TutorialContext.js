@@ -165,14 +165,16 @@ export function TutorialProvider({ children, enabled = true }) {
     AsyncStorage.getItem(TUTORIAL_KEY)
       .then((done) => {
         if (!mounted) return;
-        setChecked(true);
         if (done !== 'true') {
           timer = setTimeout(() => {
             if (mounted) {
               setStepIndex(0);
               setActive(true);
+              setChecked(true);
             }
           }, 600);
+        } else {
+          setChecked(true);
         }
       })
       .catch(() => {

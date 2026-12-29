@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Modal,
   Pressable,
@@ -43,6 +43,21 @@ const CloudAuthModal = React.memo(function CloudAuthModal({
 }) {
   const [authMode, setAuthMode] = useState('signin'); // 'signin' | 'signup'
   const [authFullName, setAuthFullName] = useState('');
+  const passwordInputRef = useRef(null);
+  const confirmPasswordInputRef = useRef(null);
+
+  const togglePasswordVisibility = (inputRef, setter) => {
+    const wasFocused = Boolean(inputRef.current?.isFocused?.());
+    if (Platform.OS === 'android' && wasFocused) {
+      inputRef.current?.blur?.();
+    }
+    setter((v) => !v);
+    if (Platform.OS === 'android' && wasFocused) {
+      setTimeout(() => {
+        inputRef.current?.focus?.();
+      }, 40);
+    }
+  };
   const [authPhone, setAuthPhone] = useState('');
   const [authCity, setAuthCity] = useState('');
   const [authEmail, setAuthEmail] = useState('');
@@ -252,6 +267,7 @@ const CloudAuthModal = React.memo(function CloudAuthModal({
 
               <View style={[s.passwordInputWrap, { marginBottom: authMode === 'signup' ? 10 : 8 }]}>
                 <TextInput
+                  ref={passwordInputRef}
                   style={s.passwordInputField}
                   value={authPassword}
                   onChangeText={setAuthPassword}
@@ -262,15 +278,15 @@ const CloudAuthModal = React.memo(function CloudAuthModal({
                   autoCapitalize="none"
                   autoCorrect={false}
                   spellCheck={false}
-                  autoComplete={authMode === 'signup' ? 'password-new' : 'password'}
-                  textContentType={authMode === 'signup' ? 'newPassword' : 'password'}
-                  importantForAutofill="yes"
+                  autoComplete={showAuthPassword && Platform.OS === 'android' ? 'off' : (authMode === 'signup' ? 'password-new' : 'password')}
+                  textContentType={showAuthPassword && Platform.OS === 'android' ? 'none' : (authMode === 'signup' ? 'newPassword' : 'password')}
+                  importantForAutofill={showAuthPassword && Platform.OS === 'android' ? 'no' : 'yes'}
                   editable={!authSubmitting}
                   onSubmitEditing={authMode === 'signin' ? handleEmailAuth : undefined}
                 />
                 <TouchableOpacity
                   style={s.passwordEyeBtn}
-                  onPress={() => setShowAuthPassword((v) => !v)}
+                  onPress={() => togglePasswordVisibility(passwordInputRef, setShowAuthPassword)}
                   hitSlop={10}
                   disabled={authSubmitting}
                 >
@@ -281,6 +297,7 @@ const CloudAuthModal = React.memo(function CloudAuthModal({
               {authMode === 'signup' && (
                 <View style={[s.passwordInputWrap, { marginBottom: 8 }]}>
                   <TextInput
+                    ref={confirmPasswordInputRef}
                     style={s.passwordInputField}
                     value={authConfirmPassword}
                     onChangeText={setAuthConfirmPassword}
@@ -291,15 +308,15 @@ const CloudAuthModal = React.memo(function CloudAuthModal({
                     autoCapitalize="none"
                     autoCorrect={false}
                     spellCheck={false}
-                    autoComplete="password-new"
-                    textContentType="newPassword"
-                    importantForAutofill="yes"
+                    autoComplete={showAuthConfirmPassword && Platform.OS === 'android' ? 'off' : 'password-new'}
+                    textContentType={showAuthConfirmPassword && Platform.OS === 'android' ? 'none' : 'newPassword'}
+                    importantForAutofill={showAuthConfirmPassword && Platform.OS === 'android' ? 'no' : 'yes'}
                     editable={!authSubmitting}
                     onSubmitEditing={handleEmailAuth}
                   />
                   <TouchableOpacity
                     style={s.passwordEyeBtn}
-                    onPress={() => setShowAuthConfirmPassword((v) => !v)}
+                    onPress={() => togglePasswordVisibility(confirmPasswordInputRef, setShowAuthConfirmPassword)}
                     hitSlop={10}
                     disabled={authSubmitting}
                   >

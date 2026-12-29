@@ -551,12 +551,14 @@ export function AuthProvider({ children }) {
       if (response?.type === 'cancelled') {
         throw { code: 'SIGN_IN_CANCELLED' };
       }
-      const idToken = response?.data?.idToken || response?.idToken;
+      const tokens = await GoogleSignin.getTokens().catch(() => null);
+      const idToken = response?.data?.idToken || response?.idToken || tokens?.idToken;
+      const accessToken = tokens?.accessToken || response?.data?.accessToken || null;
       if (!idToken) {
         throw new Error('Could not retrieve Google ID token.');
       }
       interactiveSignInRef.current = true;
-      const credential = authModule.GoogleAuthProvider.credential(idToken);
+      const credential = authModule.GoogleAuthProvider.credential(idToken, accessToken);
       const userCred = authModule?.signInWithCredential
         ? await authModule.signInWithCredential(authInstance, credential)
         : await authInstance.signInWithCredential(credential);
